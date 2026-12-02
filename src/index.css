@@ -1,0 +1,106 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --ink-950: #0d0b09;
+  --ink-900: #14110e;
+  --brass-500: #d9a24b;
+  --cream-200: #f4ede2;
+  --felt-600: #1f5c46;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--ink-950);
+  color: var(--cream-200);
+  font-family: 'Instrument Sans', 'Helvetica Neue', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Lapisan tekstur grain di atas seluruh halaman. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 50;
+  opacity: 0.055;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+::selection {
+  background: rgba(217, 162, 75, 0.32);
+  color: #fff8ec;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--brass-500);
+  outline-offset: 2px;
+}
+
+@layer components {
+  .surface-card {
+    @apply rounded-2xl border border-white/[0.07] bg-ink-800/80 shadow-card backdrop-blur-sm;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold tracking-wide transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-45;
+  }
+
+  .btn-brass {
+    @apply btn bg-gradient-to-b from-brass-400 to-brass-600 text-ink-950 shadow-chip hover:-translate-y-0.5 hover:shadow-lamp active:translate-y-0;
+  }
+
+  .btn-ghost {
+    @apply btn border border-white/10 bg-white/[0.03] text-cream-200 hover:border-brass-500/50 hover:bg-white/[0.07];
+  }
+
+  .btn-ember {
+    @apply btn bg-gradient-to-b from-ember-400 to-ember-600 text-cream-100 shadow-chip hover:-translate-y-0.5 active:translate-y-0;
+  }
+
+  .field {
+    @apply w-full rounded-xl border border-white/10 bg-ink-950/70 px-4 py-2.5 text-cream-100 placeholder:text-cream-400/50 transition-colors focus:border-brass-500/60 focus:outline-none;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-cream-300;
+  }
+
+  .mono-code {
+    @apply font-mono text-lg font-bold tracking-[0.32em] text-brass-300;
+  }
+
+  .title-display {
+    @apply font-display font-semibold leading-[0.95] tracking-tight;
+  }
+}
+
+/* Scrollbar halus bernuansa parlor. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.02);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(217, 162, 75, 0.28);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(217, 162, 75, 0.5);
+  background-clip: padding-box;
+}

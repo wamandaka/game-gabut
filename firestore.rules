@@ -1,0 +1,113 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function roomPath(roomId) {
+      return get(/databases/$(database)/documents/rooms/$(roomId)).data;
+    }
+
+    function isRoomHost(roomId) {
+      return isSignedIn()
+        && roomPath(roomId).hostUid == request.auth.uid;
+    }
+
+    function isRoomMember(roomId) {
+      return isSignedIn()
+        && request.auth.uid in roomPath(roomId).players.map(p, p.uid);
+    }
+
+    // ---- Profil pengguna ----
+    match /users/{uid} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(uid);
+      allow update: if isOwner(uid)
+        && request.resource.data.version == resource.data.version + 1;
+      allow delete: if false;
+    }
+
+    // ---- Ruangan ----
+    match /rooms/{roomId} {
+
+      allow read: if isSignedIn();
+
+      // Pembuatan ruangan: host harus diri sendiri dan status 'waiting'.
+      allow create: if isSignedIn()
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.players.size() >= 1;
+
+      // Update lobi hanya oleh anggota dan hanya selama status masih 'waiting'.
+      // Pergantian status menjadi 'playing'/'finished' hanya boleh dilakukan
+      // Cloud Functions (Admin SDK tidak melewati rules ini).
+      allow update: if isSignedIn()
+        && isRoomMember(roomId)
+        && resource.data.status == 'waiting'
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.hostUid == resource.data.hostUid
+        && request.resource.data.code == resource.data.code
+        && request.resource.data.gameType == resource.data.gameType;
+
+      // Hapus ruangan hanya oleh host saat masih menunggu.
+      allow delete: if isSignedIn()
+        && resource.data.hostUid == request.auth.uid
+        && resource.data.status == 'waiting';
+
+      /**
+       * State permainan.
+       *
+       * Kunci keamanan utama: saat status ruangan 'playing', client
+       * TIDAK BOLEH menulis langsung ke rooms/{id}/state — hanya Cloud
+       * Functions (Admin SDK, melewati rules) yang boleh mengubah state.
+       */
+      match /state/{stateId} {
+        allow read: if isSignedIn();
+        allow write: if false;
+      }
+
+      /**
+       * State privat per pemain (mis. tangan kartu UNO).
+       * Hanya pemilik yang boleh membaca; penulisan hanya oleh Cloud Functions.
+       */
+      match /private/{uid} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+
+      /**
+       * Presence pemain. Pemain hanya boleh menulis dokumennya sendiri.
+       */
+      match /presence/{uid} {
+        allow read: if isSignedIn();
+        allow create, update: if isOwner(uid);
+        allow delete: if isOwner(uid);
+      }
+
+      /**
+       * Log aksi (idempotensi clientId:seq). Ditulis hanya oleh Cloud Functions.
+       */
+      match /actions/{actionId} {
+        allow read: if isSignedIn();
+        allow write: if false;
+      }
+    }
+
+    // ---- Penjaga keunikan kode ruangan ----
+    match /roomCodes/{code} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

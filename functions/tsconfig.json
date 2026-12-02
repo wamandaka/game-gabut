@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "lib": ["ES2022"],
+    "outDir": "lib",
+    "rootDir": "..",
+    "sourceMap": true,
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "declaration": false
+  },
+  "include": [
+    "src/**/*",
+    "../src/games/**/*",
+    "../src/types/**/*",
+    "../src/config/**/*",
+    "../src/utils/roomCode.ts",
+    "../src/services/roomRules.ts",
+    "../src/services/types.ts"
+  ],
+  "exclude": [
+    "**/*.test.ts",
+    "../src/**/*.test.ts",
+    "lib",
+    "node_modules"
+  ]
+}
