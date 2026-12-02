@@ -26,7 +26,7 @@ export default function GamePage() {
   const { user, displayName } = useAuth();
   const uid = user?.uid ?? null;
 
-  const { room, error: roomError } = useRoom(uid, displayName);
+  const { room, error: roomError, notFound } = useRoom(uid, displayName, roomId);
   const { onlineUids } = usePresence(roomId ?? null, uid);
 
   const gameType: GameType | null = room?.gameType ?? null;
@@ -62,9 +62,24 @@ export default function GamePage() {
   if (!room || !gameType) {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center gap-5 text-center">
-        <Eyebrow>Menyiapkan meja</Eyebrow>
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-brass-500 border-t-transparent" />
-        {roomError ? <p className="max-w-sm text-sm text-ember-400">{roomError}</p> : null}
+        <Eyebrow>
+          {notFound
+            ? 'Ruangan tidak ditemukan'
+            : roomError
+              ? 'Gagal memuat meja permainan'
+              : 'Menyiapkan meja'}
+        </Eyebrow>
+
+        {roomError ? (
+          <p className="max-w-md text-sm leading-relaxed text-ember-400">{roomError}</p>
+        ) : notFound ? (
+          <p className="max-w-md text-sm leading-relaxed text-cream-300/80">
+            Ruangan ini sudah ditutup atau kodenya tidak valid.
+          </p>
+        ) : (
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-brass-500 border-t-transparent" />
+        )}
+
         <Link to="/" className="btn-ghost">
           Kembali ke beranda
         </Link>

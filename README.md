@@ -437,6 +437,16 @@ Artinya provider **Anonymous belum diaktifkan**. Buka Firebase Console →
    # bandingkan dengan VITE_FIREBASE_PROJECT_ID di .env
    ```
 
+### Lobi berputar terus (“Menyiapkan lobi”) setelah reload
+
+Ini bug yang sudah diperbaiki: `useRoom` hanya berlangganan bila `room.id` sudah
+terisi, padahal `room` dimulai dari `null`, sehingga state ruangan tidak pernah bisa
+dipulihkan dari ID di URL.
+
+Sekarang `useRoom` menerima `roomIdFromRoute` dan menjadikannya sumber kebenaran untuk
+berlangganan. Reload halaman, membuka tautan langsung, dan berpindah antar ruangan
+semuanya memulihkan state dari Firestore. Regresi dijaga oleh `src/hooks/useRoom.test.ts`.
+
 ### Error `Expected type 'Firestore', but it was: a custom bound Firestore object`
 
 Ini bug yang sudah diperbaiki: nilai Firebase pernah dibungkus `Proxy`, sedangkan SDK

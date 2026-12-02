@@ -11,11 +11,14 @@ import {
   subscribeToRoom,
 } from '@/services/roomService';
 import { describeRoomError } from '@/services/roomRules';
+import { describeFirebaseError } from '@/services/firebaseErrors';
 
 export interface UseRoomResult {
   room: Room | null;
   loading: boolean;
   error: string | null;
+  /** True bila ruangan memang tidak ada (kode salah / sudah ditutup). */
+  notFound: boolean;
   isHost: boolean;
   canStart: ReturnType<typeof canStartRoom>;
   createRoom: (gameType: GameType) => Promise<Room | null>;
@@ -28,30 +31,63 @@ export interface UseRoomResult {
 
 /**
  * State lobi ruangan: buat/gabung/keluar, status siap, dan tombol mulai.
- * Semua perubahan dari pemain lain datang via `subscribeToRoom`.
+ *
+ * `roomIdFromRoute` adalah ID ruangan dari URL. Penting: state ruangan harus
+ * bisa dipulihkan dari URL, bukan hanya dari hasil `createRoom`/`joinRoom`
+ * pada sesi yang sama — jika tidak, me-reload halaman atau membuka tautan
+ * langsung akan membuat lobi berputar selamanya.
  *
  * `displayName` bersifat opsional — bila kosong, nama bawaan dipakai agar
- * pembuatan ruangan tidak terblokir hanya karena profil Firestore belum termuat.
+ * aksi ruangan tidak terblokir hanya karena profil Firestore belum termuat.
  */
-export function useRoom(uid: string | null, displayName: string | null): UseRoomResult {
+export function useRoom(
+  uid: string | null,
+  displayName: string | null,
+  roomIdFromRoute?: string | null,
+): UseRoomResult {
   const [room, setRoom] = useState<Room | null>(null);
+  const [targetRoomId, setTargetRoomId] = useState<string | null>(roomIdFromRoute ?? null);
   const [loading, setLoading] = useState(false);
+  const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   /** Nama yang selalu tersedia untuk dikirim ke server. */
   const resolvedName = displayName?.trim() || 'Tamu';
 
+  // Ikuti perubahan rute (mis. pindah antar ruangan).
   useEffect(() => {
-    if (!room?.id) return;
+    if (roomIdFromRoute && roomIdFromRoute !== targetRoomId) {
+      setTargetRoomId(roomIdFromRoute);
+      setNotFound(false);
+    }
+  }, [roomIdFromRoute, targetRoomId]);
+
+  // Berlangganan ke ruangan: dari URL ATAU dari hasil aksi buat/gabung.
+  useEffect(() => {
+    if (!targetRoomId) return;
+
+    setLoading(true);
+    setNotFound(false);
+
     return subscribeToRoom(
-      room.id,
+      targetRoomId,
       (next) => {
         setRoom(next);
-        if (!next) setError('Ruangan sudah ditutup.');
+        setLoading(false);
+        if (!next) {
+          setNotFound(true);
+          setError('Ruangan tidak ditemukan atau sudah ditutup.');
+        }
       },
-      (err) => setError(err.message),
+      (err) => {
+        // Listener gagal (mis. sesi berakhir, izin ditolak) — jangan biarkan
+        // UI berputar tanpa keterangan.
+        const described = describeFirebaseError(err, 'Memuat ruangan');
+        setError(described.message);
+        setLoading(false);
+      },
     );
-  }, [room?.id]);
+  }, [targetRoomId]);
 
   const unwrap = useCallback(<T,>(result: RoomResult<T>, fallback: string): T | null => {
     if (result.ok) {
@@ -73,7 +109,10 @@ export function useRoom(uid: string | null, displayName: string | null): UseRoom
       try {
         const result = await createRoom({ gameType, hostUid: uid, hostDisplayName: resolvedName });
         const created = unwrap(result, 'Gagal membuat ruangan.');
-        setRoom(created);
+        if (created) {
+          setRoom(created);
+          setTargetRoomId(created.id);
+        }
         return created;
       } finally {
         setLoading(false);
@@ -92,7 +131,10 @@ export function useRoom(uid: string | null, displayName: string | null): UseRoom
       try {
         const result = await joinRoomByCode({ code, uid, displayName: resolvedName });
         const joined = unwrap(result, 'Gagal bergabung ke ruangan.');
-        setRoom(joined);
+        if (joined) {
+          setRoom(joined);
+          setTargetRoomId(joined.id);
+        }
         return joined;
       } finally {
         setLoading(false);
@@ -102,46 +144,45 @@ export function useRoom(uid: string | null, displayName: string | null): UseRoom
   );
 
   const leaveRoomAction = useCallback(async () => {
-    if (!room || !uid) return;
+    if (!targetRoomId || !uid) return;
     setLoading(true);
     try {
-      await leaveRoom(room.id, uid);
+      await leaveRoom(targetRoomId, uid);
       setRoom(null);
+      setTargetRoomId(null);
+      setNotFound(false);
     } finally {
       setLoading(false);
     }
-  }, [room, uid]);
+  }, [targetRoomId, uid]);
 
   const setReadyAction = useCallback(
     async (ready: boolean) => {
-      if (!room || !uid) return;
-      const result = await setReadyService(room.id, uid, ready);
+      if (!targetRoomId || !uid) return;
+      const result = await setReadyService(targetRoomId, uid, ready);
       const next = unwrap(result, 'Gagal memperbarui status siap.');
       if (next) setRoom(next);
     },
-    [room, uid, unwrap],
+    [targetRoomId, uid, unwrap],
   );
 
   const startGameAction = useCallback(async () => {
-    if (!room) return;
+    if (!targetRoomId) return;
     setLoading(true);
     try {
-      const result = await startRoomService(room.id);
+      const result = await startRoomService(targetRoomId);
       const next = unwrap(result, 'Gagal memulai permainan.');
       if (next) setRoom(next);
     } finally {
       setLoading(false);
     }
-  }, [room, unwrap]);
+  }, [targetRoomId, unwrap]);
 
   const clearError = useCallback(() => setError(null), []);
 
   const isHost = useMemo(() => Boolean(room && uid && room.hostUid === uid), [room, uid]);
   const canStart = useMemo(
-    () =>
-      room
-        ? canStartRoom(room)
-        : ({ ok: false, message: 'Belum ada ruangan.' } as const),
+    () => (room ? canStartRoom(room) : ({ ok: false, message: 'Belum ada ruangan.' } as const)),
     [room],
   );
 
@@ -149,6 +190,7 @@ export function useRoom(uid: string | null, displayName: string | null): UseRoom
     room,
     loading,
     error,
+    notFound,
     isHost,
     canStart,
     createRoom: createRoomAction,

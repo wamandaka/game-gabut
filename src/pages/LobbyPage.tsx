@@ -17,8 +17,8 @@ export default function LobbyPage() {
   const { roomId } = useParams<{ roomId: string }>();
   const navigate = useNavigate();
   const { user, displayName } = useAuth();
-  const { room, loading, error, isHost, canStart, leaveRoom, setReady, startGame, clearError } =
-    useRoom(user?.uid ?? null, displayName);
+  const { room, loading, error, notFound, isHost, canStart, leaveRoom, setReady, startGame, clearError } =
+    useRoom(user?.uid ?? null, displayName, roomId);
 
   const { onlineUids } = usePresence(roomId ?? null, user?.uid ?? null);
   const [copied, setCopied] = useState(false);
@@ -26,9 +26,20 @@ export default function LobbyPage() {
   if (!room) {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center gap-5 text-center">
-        <Eyebrow>Menyiapkan lobi</Eyebrow>
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-brass-500 border-t-transparent" />
-        {error ? <p className="max-w-sm text-sm text-ember-400">{error}</p> : null}
+        <Eyebrow>
+          {notFound ? 'Ruangan tidak ditemukan' : error ? 'Gagal memuat ruangan' : 'Menyiapkan lobi'}
+        </Eyebrow>
+
+        {error ? (
+          <p className="max-w-md text-sm leading-relaxed text-ember-400">{error}</p>
+        ) : notFound ? (
+          <p className="max-w-md text-sm leading-relaxed text-cream-300/80">
+            Ruangan ini sudah ditutup atau kodenya tidak valid.
+          </p>
+        ) : (
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-brass-500 border-t-transparent" />
+        )}
+
         <Link to="/" className="btn-ghost">
           Kembali ke beranda
         </Link>
