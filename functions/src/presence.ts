@@ -22,7 +22,13 @@ interface RoomRow {
   status: 'waiting' | 'playing' | 'finished' | 'cancelled';
   hostUid: string;
   players: RoomPlayerRow[];
+  /** Keanggotaan untuk dicek oleh security rules (rules tidak punya list.map). */
+  memberUids: string[];
   version: number;
+}
+
+function memberUidsOf(players: RoomPlayerRow[]): string[] {
+  return players.filter((p) => p.active).map((p) => p.uid);
 }
 
 function nowIso(): string {
@@ -102,6 +108,7 @@ export const onPresenceLost = onDocumentWritten(
 
         transaction.update(roomRef, {
           players,
+          memberUids: memberUidsOf(players),
           hostUid: elected,
           updatedAt: FieldValue.serverTimestamp(),
           version: room.version + 1,

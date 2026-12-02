@@ -9,25 +9,25 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { auth, db } from '@/lib/firebase';
+import { getDb, getFirebaseAuth } from '@/lib/firebase';
 import { createInitialProfile, type UserProfile } from '@/types/user';
 
 const googleProvider = new GoogleAuthProvider();
 
 export function watchAuth(callback: (user: User | null) => void): () => void {
-  return onAuthStateChanged(auth, callback);
+  return onAuthStateChanged(getFirebaseAuth(), callback);
 }
 
 /** Masuk anonim; menjadi default untuk pengguna baru. */
 export async function signInAnonymous(): Promise<User> {
-  const credential = await signInAnonymously(auth);
+  const credential = await signInAnonymously(getFirebaseAuth());
   await ensureUserProfile(credential.user, 'Tamu');
   return credential.user;
 }
 
 /** Masuk dengan akun Google. */
 export async function signInWithGoogle(): Promise<User> {
-  const credential = await signInWithPopup(auth, googleProvider);
+  const credential = await signInWithPopup(getFirebaseAuth(), googleProvider);
   const fallbackName = credential.user.displayName ?? 'Pemain Google';
   await ensureUserProfile(credential.user, fallbackName);
   return credential.user;
@@ -38,7 +38,7 @@ export async function signInWithGoogle(): Promise<User> {
  * Jika sesi sudah Google, kembalikan user apa adanya.
  */
 export async function upgradeAnonymousToGoogle(): Promise<User> {
-  const current = auth.currentUser;
+  const current = getFirebaseAuth().currentUser;
   if (!current) {
     return signInWithGoogle();
   }
@@ -51,7 +51,7 @@ export async function upgradeAnonymousToGoogle(): Promise<User> {
 }
 
 export async function signOut(): Promise<void> {
-  await firebaseSignOut(auth);
+  await firebaseSignOut(getFirebaseAuth());
 }
 
 /** Mengubah displayName di Auth + dokumen users/{uid}. */
@@ -62,7 +62,7 @@ export async function changeDisplayName(user: User, displayName: string): Promis
 
   await updateProfile(user, { displayName: trimmed });
   await setDoc(
-    doc(db, 'users', user.uid),
+    doc(getDb(), 'users', user.uid),
     {
       displayName: trimmed,
       updatedAt: serverTimestamp(),
@@ -95,7 +95,7 @@ export function toUserProfile(user: User, existing?: Partial<UserProfile>): User
  * Idempoten — aman dipanggil berulang saat observer auth memicu.
  */
 export async function ensureUserProfile(user: User, fallbackName: string): Promise<UserProfile> {
-  const ref = doc(db, 'users', user.uid);
+  const ref = doc(getDb(), 'users', user.uid);
   const snapshot = await getDoc(ref);
 
   if (snapshot.exists()) {
@@ -128,7 +128,7 @@ export async function ensureUserProfile(user: User, fallbackName: string): Promi
 }
 
 export async function loadUserProfile(uid: string): Promise<UserProfile | null> {
-  const snapshot = await getDoc(doc(db, 'users', uid));
+  const snapshot = await getDoc(doc(getDb(), 'users', uid));
   if (!snapshot.exists()) return null;
   return snapshot.data() as UserProfile;
 }

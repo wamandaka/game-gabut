@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "playwright test",
+    "test:rules": "firebase emulators:exec --only firestore \"node scripts/rules-replay.mjs\"",
     "format": "prettier --write ."
   },
   "dependencies": {

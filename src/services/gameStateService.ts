@@ -1,6 +1,6 @@
 import { doc, onSnapshot, type DocumentData } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { db, functions } from '@/lib/firebase';
+import { getDb, getFns } from '@/lib/firebase';
 import type { ActionResult, BaseGameState, GameType } from '@/types/game';
 import { redactForPlayer as redactUno } from '@/games/uno/engine';
 import { redactForPlayer as redactImpostor } from '@/games/impostor/engine';
@@ -14,12 +14,12 @@ import {
 
 /** Path dokumen state permainan publik. */
 export function gameStateRef(roomId: string) {
-  return doc(db, 'rooms', roomId, 'state', 'current');
+  return doc(getDb(), 'rooms', roomId, 'state', 'current');
 }
 
 /** Path dokumen state privat per pemain (mis. tangan kartu). */
 export function playerPrivateRef(roomId: string, uid: string) {
-  return doc(db, 'rooms', roomId, 'private', uid);
+  return doc(getDb(), 'rooms', roomId, 'private', uid);
 }
 
 function parseState(data: DocumentData | undefined): (BaseGameState & Record<string, unknown>) | null {
@@ -123,7 +123,7 @@ export interface SubmitActionResult {
 export async function submitGameAction(input: SubmitActionInput): Promise<SubmitActionResult> {
   try {
     const callable = httpsCallable<SubmitActionInput, { state: BaseGameState }>(
-      functions,
+      getFns(),
       'submitGameAction',
     );
     const result = await callable(input);

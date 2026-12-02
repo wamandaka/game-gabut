@@ -50,6 +50,17 @@ function readConfig() {
   };
 }
 
+/**
+ * Instance Firebase diperoleh lewat fungsi getter, bukan konstanta modul.
+ *
+ * Alasannya dua:
+ *  1. Import modul ini tidak boleh melempar saat `VITE_FIREBASE_*` belum diisi,
+ *     agar aplikasi bisa menampilkan layar penyiapan yang jelas.
+ *  2. SDK Firebase memvalidasi argumennya dengan `instanceof` (lihat `cast()`
+ *     pada @firebase/firestore). Karena itu nilai yang dikembalikan HARUS
+ *     berupa instance asli — membungkusnya dengan Proxy akan menghasilkan
+ *     error "Expected type 'Firestore', but it was: a custom bound ...".
+ */
 let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;
@@ -64,38 +75,45 @@ function resolveApp(): FirebaseApp {
   return cachedApp;
 }
 
-function applyEmulator<T>(instance: T, connect: (target: T) => void): T {
-  if (env.VITE_USE_EMULATORS === 'true') {
-    connect(instance);
-  }
-  return instance;
-}
-
+/** Instance Firebase App asli (singleton). */
 export function getFirebaseApp(): FirebaseApp {
   return resolveApp();
 }
 
+/** Instance Auth asli (singleton). */
 export function getFirebaseAuth(): Auth {
   if (cachedAuth) return cachedAuth;
-  const auth = getAuth(resolveApp());
-  cachedAuth = applyEmulator(auth, (a) => connectAuthEmulator(a, 'http://127.0.0.1:9099', {
-    disableWarnings: true,
-  }));
-  return cachedAuth;
+
+  const instance = getAuth(resolveApp());
+  if (env.VITE_USE_EMULATORS === 'true') {
+    connectAuthEmulator(instance, 'http://127.0.0.1:9099', { disableWarnings: true });
+  }
+  cachedAuth = instance;
+  return instance;
 }
 
+/** Instance Firestore asli (singleton). */
 export function getDb(): Firestore {
   if (cachedDb) return cachedDb;
-  const db = getFirestore(resolveApp());
-  cachedDb = applyEmulator(db, (d) => connectFirestoreEmulator(d, '127.0.0.1', 8080));
-  return cachedDb;
+
+  const instance = getFirestore(resolveApp());
+  if (env.VITE_USE_EMULATORS === 'true') {
+    connectFirestoreEmulator(instance, '127.0.0.1', 8080);
+  }
+  cachedDb = instance;
+  return instance;
 }
 
+/** Instance Cloud Functions asli (singleton). */
 export function getFns(): Functions {
   if (cachedFunctions) return cachedFunctions;
-  const functions = getFunctions(resolveApp(), 'us-central1');
-  cachedFunctions = applyEmulator(functions, (f) => connectFunctionsEmulator(f, '127.0.0.1', 5001));
-  return cachedFunctions;
+
+  const instance = getFunctions(resolveApp(), 'us-central1');
+  if (env.VITE_USE_EMULATORS === 'true') {
+    connectFunctionsEmulator(instance, '127.0.0.1', 5001);
+  }
+  cachedFunctions = instance;
+  return instance;
 }
 
 /**
@@ -124,20 +142,3 @@ export function getMissingFirebaseEnvKeys(): RequiredEnvKey[] {
     return typeof value !== 'string' || value.trim() === '';
   });
 }
-
-// Ekspor siap pakai (lazy, tetap singleton).
-function lazyProxy<T extends object>(resolve: () => T): T {
-  return new Proxy({} as T, {
-    get(_target, prop) {
-      const instance = resolve();
-      const value = Reflect.get(instance, prop);
-      return typeof value === 'function'
-        ? (value as (...args: unknown[]) => unknown).bind(instance)
-        : value;
-    },
-  });
-}
-
-export const auth = lazyProxy(getFirebaseAuth);
-export const db = lazyProxy(getDb);
-export const functions = lazyProxy(getFns);

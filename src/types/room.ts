@@ -23,6 +23,14 @@ export interface Room {
   maxPlayers: number;
   minPlayers: number;
   players: RoomPlayer[];
+  /**
+   * Daftar uid pemain aktif.
+   *
+   * Sengaja dipertahankan terpisah dari `players`: bahasa security rules
+   * Firestore tidak punya `list.map()`, sehingga keanggotaan harus bisa
+   * dicek lewat `request.auth.uid in memberUids`.
+   */
+  memberUids: string[];
   /** ID dokumen state permainan di rooms/{id}/state/current. */
   stateId: string | null;
   createdAt: string;
@@ -40,6 +48,11 @@ export interface JoinRoomInput {
   code: string;
   uid: string;
   displayName: string;
+}
+
+/** Membangun `memberUids` dari daftar pemain aktif. */
+export function toMemberUids(players: readonly RoomPlayer[]): string[] {
+  return players.filter((p) => p.active).map((p) => p.uid);
 }
 
 /** Kode error yang dikembalikan roomService / Cloud Functions. */

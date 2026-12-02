@@ -40,10 +40,16 @@ interface RoomRow {
   minPlayers: number;
   maxPlayers: number;
   players: RoomPlayerRow[];
+  /** Keanggotaan untuk dicek oleh security rules (rules tidak punya list.map). */
+  memberUids: string[];
   stateId: string | null;
   createdAt: unknown;
   updatedAt: unknown;
   version: number;
+}
+
+function memberUidsOf(players: RoomPlayerRow[]): string[] {
+  return players.filter((p) => p.active).map((p) => p.uid);
 }
 
 function nowIso(): string {
@@ -124,6 +130,7 @@ export const createRoom = onCall(async (request) => {
           minPlayers: limits.minPlayers,
           maxPlayers: limits.maxPlayers,
           players: [player],
+          memberUids: [player.uid],
           stateId: null,
           createdAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
@@ -263,6 +270,7 @@ export const leaveRoom = onCall(async (request) => {
 
     transaction.update(ref, {
       players,
+      memberUids: memberUidsOf(players),
       hostUid,
       updatedAt: FieldValue.serverTimestamp(),
       version: room.version + 1,
@@ -372,6 +380,7 @@ export const markPlayerOffline = onCall(async (request) => {
 
     transaction.update(ref, {
       players,
+      memberUids: memberUidsOf(players),
       hostUid: nextHostUid,
       updatedAt: FieldValue.serverTimestamp(),
       version: room.version + 1,

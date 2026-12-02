@@ -16,10 +16,18 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { db, functions } from '@/lib/firebase';
+import { getDb, getFns } from '@/lib/firebase';
 import { GAME_RULES } from '@/config/constants';
 import type { GameType } from '@/types/game';
-import type { JoinRoomInput, Room, RoomErrorCode, RoomPlayer, RoomResult, RoomStatus } from '@/types/room';
+import type {
+  JoinRoomInput,
+  Room,
+  RoomErrorCode,
+  RoomPlayer,
+  RoomResult,
+  RoomStatus,
+} from '@/types/room';
+import { toMemberUids } from '@/types/room';
 import { electNewHost, nextAvailableSeat, playerLimits, validatePlayerCount } from './roomRules';
 import { describeFirebaseError } from './firebaseErrors';
 import { generateRoomCode, isValidRoomCode, normalizeRoomCode } from '@/utils/roomCode';
@@ -31,6 +39,7 @@ function nowIso(): string {
 }
 
 function toRoom(id: string, data: DocumentData): Room {
+  const players = (data.players ?? []) as RoomPlayer[];
   return {
     id,
     code: data.code,
@@ -39,7 +48,9 @@ function toRoom(id: string, data: DocumentData): Room {
     hostUid: data.hostUid,
     maxPlayers: data.maxPlayers,
     minPlayers: data.minPlayers,
-    players: (data.players ?? []) as RoomPlayer[],
+    players,
+    // Fallback untuk dokumen lama yang belum punya field ini.
+    memberUids: (data.memberUids as string[] | undefined) ?? toMemberUids(players),
     stateId: data.stateId ?? null,
     createdAt: toIso(data.createdAt),
     updatedAt: toIso(data.updatedAt),
@@ -90,15 +101,15 @@ export async function createRoom(input: {
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
-      const roomRef = await runTransaction(db, async (transaction) => {
+      const roomRef = await runTransaction(getDb(), async (transaction) => {
         const code = generateRoomCode();
-        const codeRef = doc(db, 'roomCodes', code);
+        const codeRef = doc(getDb(), 'roomCodes', code);
         const codeSnapshot = await transaction.get(codeRef);
         if (codeSnapshot.exists()) {
           throw new Error(CODE_COLLISION);
         }
 
-        const newRoomRef = doc(collection(db, ROOMS));
+        const newRoomRef = doc(collection(getDb(), ROOMS));
         const payload = {
           code,
           gameType: input.gameType,
@@ -107,6 +118,7 @@ export async function createRoom(input: {
           minPlayers: limits.minPlayers,
           maxPlayers: limits.maxPlayers,
           players: [host],
+          memberUids: [host.uid],
           stateId: null,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -143,7 +155,7 @@ export async function findRoomByCode(code: string): Promise<Room | null> {
   if (!isValidRoomCode(normalized)) return null;
 
   const snapshot = await getDocs(
-    query(collection(db, ROOMS), where('code', '==', normalized), limit(1)),
+    query(collection(getDb(), ROOMS), where('code', '==', normalized), limit(1)),
   );
   const first = snapshot.docs[0];
   if (!first) return null;
@@ -166,14 +178,14 @@ export async function joinRoomByCode(input: JoinRoomInput): Promise<RoomResult<R
   }
 
   try {
-    const codeSnapshot = await getDoc(doc(db, 'roomCodes', normalized));
+    const codeSnapshot = await getDoc(doc(getDb(), 'roomCodes', normalized));
     if (!codeSnapshot.exists()) {
       return err('room-not-found', 'Kode ruangan tidak ditemukan.');
     }
     const roomId = codeSnapshot.data().roomId as string;
-    const roomRef = doc(db, ROOMS, roomId);
+    const roomRef = doc(getDb(), ROOMS, roomId);
 
-    return await runTransaction(db, async (transaction) => {
+    return await runTransaction(getDb(), async (transaction) => {
       const snapshot = await transaction.get(roomRef);
       if (!snapshot.exists()) return err('room-not-found', 'Kode ruangan tidak ditemukan.');
 
@@ -210,11 +222,18 @@ export async function joinRoomByCode(input: JoinRoomInput): Promise<RoomResult<R
       const players = [...room.players.filter((p) => p.active), player];
       transaction.update(roomRef, {
         players,
+        memberUids: toMemberUids(players),
         updatedAt: serverTimestamp(),
         version: room.version + 1,
       });
 
-      return ok({ ...room, players, updatedAt: nowIso(), version: room.version + 1 });
+      return ok({
+        ...room,
+        players,
+        memberUids: toMemberUids(players),
+        updatedAt: nowIso(),
+        version: room.version + 1,
+      });
     });
   } catch (error) {
     return describeRoomFailure(error, 'Bergabung ke ruangan');
@@ -228,9 +247,9 @@ export async function joinRoomByCode(input: JoinRoomInput): Promise<RoomResult<R
  * dalam transaksi yang sama (host migration) berdasarkan waktu bergabung.
  */
 export async function leaveRoom(roomId: string, uid: string): Promise<RoomResult<Room | null>> {
-  const roomRef = doc(db, ROOMS, roomId);
+  const roomRef = doc(getDb(), ROOMS, roomId);
   try {
-    return await runTransaction(db, async (transaction) => {
+    return await runTransaction(getDb(), async (transaction) => {
       const snapshot = await transaction.get(roomRef);
       if (!snapshot.exists()) return err('room-not-found', 'Ruangan tidak ditemukan.');
 
@@ -242,7 +261,7 @@ export async function leaveRoom(roomId: string, uid: string): Promise<RoomResult
       if (remaining.length === 0) {
         // Ruangan kosong: tutup dan hapus kode agar bisa dipakai ulang.
         transaction.delete(roomRef);
-        transaction.delete(doc(db, 'roomCodes', room.code));
+        transaction.delete(doc(getDb(), 'roomCodes', room.code));
         return ok(null);
       }
 
@@ -260,6 +279,7 @@ export async function leaveRoom(roomId: string, uid: string): Promise<RoomResult
 
       transaction.update(roomRef, {
         players,
+        memberUids: toMemberUids(players),
         hostUid,
         updatedAt: serverTimestamp(),
         version: room.version + 1,
@@ -268,6 +288,7 @@ export async function leaveRoom(roomId: string, uid: string): Promise<RoomResult
       return ok({
         ...room,
         players,
+        memberUids: toMemberUids(players),
         hostUid,
         updatedAt: nowIso(),
         version: room.version + 1,
@@ -284,9 +305,9 @@ export async function setReady(
   uid: string,
   ready: boolean,
 ): Promise<RoomResult<Room>> {
-  const roomRef = doc(db, ROOMS, roomId);
+  const roomRef = doc(getDb(), ROOMS, roomId);
   try {
-    return await runTransaction(db, async (transaction) => {
+    return await runTransaction(getDb(), async (transaction) => {
       const snapshot = await transaction.get(roomRef);
       if (!snapshot.exists()) return err('room-not-found', 'Ruangan tidak ditemukan.');
 
@@ -322,7 +343,7 @@ export async function setReady(
 export async function startRoom(roomId: string): Promise<RoomResult<Room>> {
   try {
     const callable = httpsCallable<{ roomId: string }, { room: Room }>(
-      functions,
+      getFns(),
       'startRoom',
     );
     const result = await callable({ roomId });
@@ -339,7 +360,7 @@ export function subscribeToRoom(
   onError?: (error: Error) => void,
 ): () => void {
   return onSnapshot(
-    doc(db, ROOMS, roomId),
+    doc(getDb(), ROOMS, roomId),
     (snapshot) => {
       callback(snapshot.exists() ? toRoom(snapshot.id, snapshot.data()) : null);
     },
@@ -351,7 +372,7 @@ export function subscribeToRoom(
 export async function listWaitingRooms(gameType: GameType, max = 12): Promise<Room[]> {
   const snapshot = await getDocs(
     query(
-      collection(db, ROOMS),
+      collection(getDb(), ROOMS),
       where('status', '==', 'waiting'),
       where('gameType', '==', gameType),
       orderBy('createdAt', 'desc'),
@@ -363,8 +384,8 @@ export async function listWaitingRooms(gameType: GameType, max = 12): Promise<Ro
 
 /** Menyentuh `lastSeenAt` semua pemain aktif (presence ringan). */
 export async function touchPresence(roomId: string, uid: string): Promise<void> {
-  const roomRef = doc(db, ROOMS, roomId);
-  await runTransaction(db, async (transaction) => {
+  const roomRef = doc(getDb(), ROOMS, roomId);
+  await runTransaction(getDb(), async (transaction) => {
     const snapshot = await transaction.get(roomRef);
     if (!snapshot.exists()) return;
     const room = toRoom(snapshot.id, snapshot.data());
@@ -383,9 +404,9 @@ export async function markPlayerOffline(
   roomId: string,
   uid: string,
 ): Promise<RoomResult<{ hostUid: string } | null>> {
-  const roomRef = doc(db, ROOMS, roomId);
+  const roomRef = doc(getDb(), ROOMS, roomId);
   try {
-    return await runTransaction(db, async (transaction) => {
+    return await runTransaction(getDb(), async (transaction) => {
       const snapshot = await transaction.get(roomRef);
       if (!snapshot.exists()) return ok(null);
 
@@ -408,6 +429,7 @@ export async function markPlayerOffline(
 
       transaction.update(roomRef, {
         players,
+        memberUids: toMemberUids(players),
         hostUid,
         updatedAt: serverTimestamp(),
         version: room.version + 1,
@@ -422,7 +444,7 @@ export async function markPlayerOffline(
 
 /** Membuat dokumen kehadiran terpisah (dipakai usePresence). */
 export function presenceRef(roomId: string, uid: string) {
-  return doc(db, ROOMS, roomId, 'presence', uid);
+  return doc(getDb(), ROOMS, roomId, 'presence', uid);
 }
 
 export async function writePresence(
@@ -445,7 +467,7 @@ export function subscribePresence(
   roomId: string,
   callback: (entries: { uid: string; online: boolean }[]) => void,
 ): () => void {
-  return onSnapshot(collection(db, ROOMS, roomId, 'presence'), (snapshot) => {
+  return onSnapshot(collection(getDb(), ROOMS, roomId, 'presence'), (snapshot) => {
     callback(
       snapshot.docs.map((d) => {
         const data = d.data();

@@ -182,6 +182,7 @@ firebase deploy --only firestore:rules                      # terapkan rules saj
 | `npm run typecheck` | `tsc -b --noEmit` — validasi tipe tanpa menghasilkan file |
 | `npm run lint` | ESLint untuk seluruh proyek |
 | `npm run test` | Vitest — semua unit test (engine + services + functions) |
+| `npm run test:rules` | Replay payload klien ke emulator Firestore untuk menguji `firestore.rules` |
 | `npm run test:watch` | Vitest dalam mode watch |
 | `npm run e2e` | Playwright — test end-to-end multi-klien |
 | `npm run format` | Prettier --write |
@@ -318,6 +319,25 @@ Cakupan per acceptance criteria:
 | Aturan ruangan (kursi, host migration, siap) | `src/services/roomRules.test.ts` | 24 |
 | Generator/validator kode ruangan | `src/utils/roomCode.test.ts` | 10 |
 
+### Pengujian aturan keamanan (emulator Firestore)
+
+```bash
+npm run test:rules
+```
+
+`scripts/rules-replay.mjs` **memainkan ulang payload persis yang dikirim klien** ke
+emulator Firestore — termasuk transaksi `createRoom` (roomCodes + rooms sekaligus),
+presence, host migration, dan `markPlayerOffline` saat pemain terakhir menutup tab.
+
+Script ini memakai JWT tanpa tanda tangan (diterima emulator, `user_id` dari payload)
+sehingga bisa menyimulasikan pemain yang sudah login tanpa Firebase Auth sungguhan.
+Hasilnya dibagi dua: operasi yang **harus lolos** dan operasi yang **harus ditolak**
+(menulis `rooms/{id}/state`, mengambil alih `roomCodes`, profil orang lain, dsb).
+
+Ini yang menemukan bug nyata: `markPlayerOffline` pada pemain terakhir membuat
+`memberUids` kosong sementara `hostUid` masih menunjuk dia, sehingga aturan
+`hostUid in memberUids` menolak tulisan dengan 403 pada setiap pemuatan lobi.
+
 ### End-to-end (Playwright)
 
 ```bash
@@ -376,6 +396,11 @@ firebase deploy --only functions
    harus ditolak Firestore.
 3. Dua perangkat berbeda masuk ke ruangan yang sama dan menyelesaikan satu giliran.
 
+> **Catatan billing.** Cloud Functions v2 (termasuk `submitGameAction` yang menjalankan
+> reducer permainan secara otoritatif) membutuhkan **rencana Blaze**. Tanpa billing,
+> `firebase deploy --only functions` akan ditolak. Menjalankan emulator lokal tetap
+> memungkinkan tanpa Blaze.
+
 ---
 
 ## Penanganan masalah
@@ -403,8 +428,23 @@ Artinya provider **Anonymous belum diaktifkan**. Buka Firebase Console →
 
 1. Pastikan **Firestore Database** sudah dibuat (bukan sekadar aktif di tab produk).
 2. Terapkan rules: `firebase deploy --only firestore:rules`.
-3. Pastikan `VITE_FIREBASE_PROJECT_ID` di `.env` benar-benar sama dengan Project ID di
-   Firebase Console (bukan nama proyek).
+3. **Pastikan `.firebaserc` dan `.env` menunjuk ke Project ID yang sama.**
+   `.firebaserc` dipakai oleh `firebase deploy`, sedangkan `.env` dipakai oleh aplikasi.
+   Bila keduanya berbeda, Anda bisa yakin sudah deploy padahal aplikasi bicara ke proyek lain.
+
+   ```bash
+   firebase use                        # lihat proyek aktif untuk CLI
+   # bandingkan dengan VITE_FIREBASE_PROJECT_ID di .env
+   ```
+
+### Error `Expected type 'Firestore', but it was: a custom bound Firestore object`
+
+Ini bug yang sudah diperbaiki: nilai Firebase pernah dibungkus `Proxy`, sedangkan SDK
+memvalidasinya dengan `instanceof`. `src/lib/firebase.ts` kini mengekspor **getter fungsi**
+(`getDb()`, `getFirebaseAuth()`, `getFns()`) yang mengembalikan instance asli.
+
+Jangan membungkus nilai dari `firebase/*` dengan `Proxy`/`bind()`. Regresi ini dijaga oleh
+`src/lib/firebase.test.ts`.
 
 ### Perubahan nama tidak tersimpan
 

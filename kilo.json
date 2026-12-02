@@ -1,0 +1,17 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "mcp": {
+    "firebase": {
+      "type": "local",
+      "command": ["npx", "-y", "firebase-tools@latest", "mcp"],
+      "environment": {
+        "GCLOUD_PROJECT": "game-gabut-fd319"
+      },
+      "enabled": true,
+      "timeout": 60000
+    }
+  },
+  "permission": {
+    "firebase_*": "ask"
+  }
+}
