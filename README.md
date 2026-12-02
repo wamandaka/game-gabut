@@ -27,6 +27,7 @@ Empat permainan tersedia dalam satu ruangan:
 - [Keamanan Firestore](#keamanan-firestore)
 - [Pengujian](#pengujian)
 - [Deployment](#deployment)
+- [Penanganan masalah](#penanganan-masalah)
 - [Batasan yang diketahui](#batasan-yang-diketahui)
 
 ---
@@ -296,7 +297,7 @@ firebase emulators:start --only firestore,auth
 
 ## Pengujian
 
-### Unit test (Vitest) — 201 test
+### Unit test (Vitest) — 218 test
 
 ```bash
 npm test
@@ -311,7 +312,8 @@ Cakupan per acceptance criteria:
 | Engine UNO (dek 108, pembagian 7, Draw Four + penalti, reshuffle, UNO call) | `src/games/uno/engine.test.ts` | 37 |
 | Engine impostor (1 impostor acak, kata tersembunyi, voting, seri, pemenang) | `src/games/impostor/engine.test.ts` | 34 |
 | Validasi minimum/maksimum pemain + host migration (Cloud Functions) | `functions/src/validation.test.ts` | 17 |
-| Reducer profil (`profileReducer`) | `src/types/user.test.ts` | 14 |
+| Reducer profil (`profileReducer`) + resolusi nama tampilan | `src/types/user.test.ts` | 20 |
+| Penerjemah error Firebase ke pesan yang bisa ditindaklanjuti | `src/services/firebaseErrors.test.ts` | 11 |
 | Penjaga versi + anti-duplikasi aksi | `src/services/stateSync.test.ts` | 13 |
 | Aturan ruangan (kursi, host migration, siap) | `src/services/roomRules.test.ts` | 24 |
 | Generator/validator kode ruangan | `src/utils/roomCode.test.ts` | 10 |
@@ -373,6 +375,41 @@ firebase deploy --only functions
 2. Buat ruangan dan coba tulis langsung ke `rooms/{id}/state` dari konsol browser —
    harus ditolak Firestore.
 3. Dua perangkat berbeda masuk ke ruangan yang sama dan menyelesaikan satu giliran.
+
+---
+
+## Penanganan masalah
+
+### Pesan “Anda harus masuk terlebih dahulu” padahal sudah login
+
+Pesan ini kini **hanya** muncul bila benar-benar belum ada sesi. Aplikasi tidak lagi
+membutuhkan dokumen `users/{uid}` untuk membuat/masuk ruangan — nama jatuh ke nama akun
+Google/Anonim bila profil Firestore belum termuat.
+
+Bila setelah login tampil peringatan kuning *“Profil tidak dapat dimuat dari Firestore”*,
+itu berarti akses Firestore ditolak. Jalankan:
+
+```bash
+firebase deploy --only firestore:rules
+firebase deploy --only firestore:indexes
+```
+
+### Error `auth/admin-restricted-operation` saat “Masuk sebagai Tamu”
+
+Artinya provider **Anonymous belum diaktifkan**. Buka Firebase Console →
+**Authentication → Sign-in method** → aktifkan **Anonymous**.
+
+### Semua aksi ruangan gagal dengan “izin ditolak”
+
+1. Pastikan **Firestore Database** sudah dibuat (bukan sekadar aktif di tab produk).
+2. Terapkan rules: `firebase deploy --only firestore:rules`.
+3. Pastikan `VITE_FIREBASE_PROJECT_ID` di `.env` benar-benar sama dengan Project ID di
+   Firebase Console (bukan nama proyek).
+
+### Perubahan nama tidak tersimpan
+
+Sama dengan kasus pertama — Firestore `users/{uid}` tidak dapat ditulis. Setelah rules
+diterapkan, ubah nama sekali lagi agar dokumen profil terbentuk.
 
 ---
 
