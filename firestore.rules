@@ -57,8 +57,11 @@ service cloud.firestore {
       // pemain baru menambahkan dirinya sendiri. Tanpa klausul ini, joinRoom
       // akan selalu ditolak karena `isRoomMember` membaca keadaan SEBELUM update.
       //
-      // Pergantian status menjadi 'playing'/'finished' hanya boleh dilakukan
-      // Cloud Functions (Admin SDK tidak melewati rules ini).
+      // Pergantian status menjadi 'playing'/'finished' idealnya hanya oleh Cloud
+      // Functions. Namun Cloud Functions membutuhkan paket berbayar (Blaze),
+      // sehingga tersedia jalur fallback: HOST boleh mengubah status dari
+      // 'waiting' ke 'playing' (memulai permainan) dan dari 'playing' ke
+      // 'finished' (mengakhiri). Tidak ada transisi lain yang diizinkan.
       //
       // `hostUid` boleh berubah (host migration), asalkan host baru berasal dari
       // keanggotaan ruangan. Pengecualian: bila `memberUids` kosong, jangan tolak.
@@ -67,8 +70,18 @@ service cloud.firestore {
           isRoomMember(roomId)
           || request.auth.uid in request.resource.data.memberUids
         )
-        && resource.data.status == 'waiting'
-        && request.resource.data.status == 'waiting'
+        && (
+          // Jalur lobi: status tidak berubah.
+          (resource.data.status == 'waiting' && request.resource.data.status == 'waiting')
+          // Fallback startRoom: host memulai permainan.
+          || (resource.data.hostUid == request.auth.uid
+              && resource.data.status == 'waiting'
+              && request.resource.data.status == 'playing')
+          // Fallback endRoom: host mengakhiri permainan.
+          || (resource.data.hostUid == request.auth.uid
+              && resource.data.status == 'playing'
+              && request.resource.data.status == 'finished')
+        )
         && request.resource.data.code == resource.data.code
         && request.resource.data.gameType == resource.data.gameType
         && (
@@ -84,13 +97,29 @@ service cloud.firestore {
       /**
        * State permainan.
        *
-       * Kunci keamanan utama: saat status ruangan 'playing', client
-       * TIDAK BOLEH menulis langsung ke rooms/{id}/state — hanya Cloud
-       * Functions (Admin SDK, melewati rules) yang boleh mengubah state.
+       * Idealnya hanya Cloud Functions yang menulis (Admin SDK melewati rules).
+       * Karena Cloud Functions butuh paket Blaze, tersedia jalur fallback untuk
+       * anggota ruangan dengan dua kendala keras:
+       *
+       *   1. `version` harus naik tepat satu pada setiap tulisan
+       *      (menolak state lama / ulangan).
+       *   2. `updatedBy` harus pemain itu sendiri (tidak bisa mengatasnamakan
+       *      orang lain).
+       *
+       * Untuk permainan yang butuh anti-cheat, aktifkan Blaze dan pakai jalur
+       * Cloud Functions; klien otomatis memilihnya bila tersedia.
        */
       match /state/{stateId} {
         allow read: if isSignedIn();
-        allow write: if false;
+        allow create: if isSignedIn()
+          && isRoomMember(roomId)
+          && request.resource.data.version == 1
+          && request.resource.data.updatedBy == request.auth.uid;
+        allow update: if isSignedIn()
+          && isRoomMember(roomId)
+          && request.resource.data.version == resource.data.version + 1
+          && request.resource.data.updatedBy == request.auth.uid;
+        allow delete: if false;
       }
 
       /**
@@ -112,11 +141,14 @@ service cloud.firestore {
       }
 
       /**
-       * Log aksi (idempotensi clientId:seq). Ditulis hanya oleh Cloud Functions.
+       * Log aksi (idempotensi clientId:seq).
+       * Ditulis oleh Cloud Functions, atau oleh anggota pada jalur fallback.
+       * Dokumen tidak boleh diubah setelah dibuat — cukup sebagai penanda.
        */
       match /actions/{actionId} {
         allow read: if isSignedIn();
-        allow write: if false;
+        allow create: if isSignedIn() && isRoomMember(roomId);
+        allow update, delete: if false;
       }
     }
 

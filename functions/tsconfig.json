@@ -24,6 +24,7 @@
     "../src/config/**/*",
     "../src/utils/roomCode.ts",
     "../src/services/roomRules.ts",
+    "../src/services/gameLifecycle.ts",
     "../src/services/types.ts"
   ],
   "exclude": [

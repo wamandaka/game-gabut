@@ -387,12 +387,124 @@ async function main() {
     false,
   );
 
+  console.log('\n--- JALUR FALLBACK (tanpa Cloud Functions) ---');
+
+  await kasus(
+    'startRoom fallback: HOST mengubah status waiting -> playing',
+    HOST_UID,
+    [
+      {
+        path: 'rooms/room-abc',
+        updateOnly: true,
+        data: roomFields({ version: 10, status: 'playing' }),
+      },
+    ],
+    true,
+  );
+
+  await kasus(
+    'state/current CREATE oleh anggota (version 1, updatedBy dirinya)',
+    HOST_UID,
+    [
+      {
+        path: 'rooms/room-abc/state/current',
+        createOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 1, updatedBy: HOST_UID },
+      },
+    ],
+    true,
+  );
+
+  await kasus(
+    'state/current UPDATE oleh anggota (version naik tepat 1)',
+    HOST_UID,
+    [
+      {
+        path: 'rooms/room-abc/state/current',
+        updateOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 2, updatedBy: HOST_UID },
+      },
+    ],
+    true,
+  );
+
+  await kasus(
+    'actions/{id} CREATE oleh anggota (log idempotensi)',
+    HOST_UID,
+    [
+      {
+        path: 'rooms/room-abc/actions/host-1',
+        createOnly: true,
+        data: { clientId: 'host', seq: 1, uid: HOST_UID, actionType: 'move' },
+      },
+    ],
+    true,
+  );
+
+  await kasus(
+    'endRoom fallback: HOST mengubah status playing -> finished',
+    HOST_UID,
+    [
+      {
+        path: 'rooms/room-abc',
+        updateOnly: true,
+        data: roomFields({ version: 11, status: 'finished' }),
+      },
+    ],
+    true,
+  );
+
   console.log('\n--- HARUS DITOLAK ---');
 
   await kasus(
-    'rooms/{id}/state/current write oleh klien',
+    'startRoom oleh NON-host',
+    INTRUDER_UID,
+    [
+      {
+        path: 'rooms/room-abc',
+        updateOnly: true,
+        data: roomFields({ version: 12, status: 'playing' }),
+      },
+    ],
+    false,
+  );
+
+  await kasus(
+    'state/current UPDATE dengan version TIDAK naik tepat 1',
     HOST_UID,
-    [{ path: 'rooms/room-abc/state/current', data: { version: 1 } }],
+    [
+      {
+        path: 'rooms/room-abc/state/current',
+        updateOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 5, updatedBy: HOST_UID },
+      },
+    ],
+    false,
+  );
+
+  await kasus(
+    'state/current UPDATE mengatasnamakan orang lain',
+    HOST_UID,
+    [
+      {
+        path: 'rooms/room-abc/state/current',
+        updateOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 3, updatedBy: OTHER_UID },
+      },
+    ],
+    false,
+  );
+
+  await kasus(
+    'state/current UPDATE oleh NON-anggota',
+    INTRUDER_UID,
+    [
+      {
+        path: 'rooms/room-abc/state/current',
+        updateOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 3, updatedBy: INTRUDER_UID },
+      },
+    ],
     false,
   );
 
@@ -404,9 +516,9 @@ async function main() {
   );
 
   await kasus(
-    'rooms/{id}/actions/{id} write oleh klien',
+    'rooms/{id}/actions/{id} UPDATE (log tidak boleh diubah)',
     HOST_UID,
-    [{ path: 'rooms/room-abc/actions/host-1', data: { seq: 1 } }],
+    [{ path: 'rooms/room-abc/actions/host-1', updateOnly: true, data: { seq: 999 } }],
     false,
   );
 

@@ -187,16 +187,16 @@ export function useRoom(
   );
 
   const startGameAction = useCallback(async () => {
-    if (!targetRoomId) return;
+    if (!targetRoomId || !uid) return;
     setLoading(true);
     try {
-      const result = await startRoomService(targetRoomId);
+      const result = await startRoomService(targetRoomId, uid);
       const next = unwrap(result, 'Gagal memulai permainan.');
       if (next) setRoom(next);
     } finally {
       setLoading(false);
     }
-  }, [targetRoomId, unwrap]);
+  }, [targetRoomId, uid, unwrap]);
 
   const clearError = useCallback(() => setError(null), []);
 

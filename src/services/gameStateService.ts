@@ -11,6 +11,7 @@ import {
   staleVersionWarning,
   type SyncWarning,
 } from './stateSync';
+import { submitGameActionLocally } from './localGameHost';
 
 /** Path dokumen state permainan publik. */
 export function gameStateRef(roomId: string) {
@@ -115,10 +116,26 @@ export interface SubmitActionResult {
 }
 
 /**
+ * Apakah Cloud Functions tidak dapat dihubungi (belum ter-deploy / belum paket Blaze).
+ */
+function isFunctionsUnavailable(error: unknown): boolean {
+  const code = (error as { code?: string }).code ?? '';
+  const message = (error as Error)?.message ?? '';
+  return (
+    code === 'not-found' ||
+    code === 'unavailable' ||
+    code === 'functions/endpoint-not-found' ||
+    /failed to fetch|networkerror|network request failed|err_failed|cors|load failed/i.test(message)
+  );
+}
+
+/**
  * Mengirim aksi pemain ke Cloud Function `submitGameAction`.
  *
  * Cloud Function menjalankan reducer permainan di dalam transaksi Firestore
  * sehingga dua aksi simultan pada giliran yang sama tidak merusak state.
+ * Bila Cloud Functions tidak tersedia (proyek belum di paket Blaze), klien
+ * menjalankan reducer yang sama dalam transaksi lokal — lihat `localGameHost`.
  */
 export async function submitGameAction(input: SubmitActionInput): Promise<SubmitActionResult> {
   try {
@@ -129,7 +146,25 @@ export async function submitGameAction(input: SubmitActionInput): Promise<Submit
     const result = await callable(input);
     return { ok: true, state: result.data.state };
   } catch (error) {
-    const err = error as { code?: string; message?: string; details?: unknown };
+    if (isFunctionsUnavailable(error)) {
+      const local = await submitGameActionLocally({
+        roomId: input.roomId,
+        uid: input.uid,
+        action: input.action,
+        clientId: input.clientId,
+        seq: input.seq,
+      });
+      if (local.ok && local.state) {
+        return { ok: true, state: local.state as BaseGameState };
+      }
+      return {
+        ok: false,
+        code: 'action-failed',
+        message: local.message ?? 'Aksi gagal diproses.',
+      };
+    }
+
+    const err = error as { code?: string; message?: string };
     return {
       ok: false,
       code: err.code ?? 'action-failed',
