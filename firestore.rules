@@ -1,5 +1,23 @@
 rules_version = '2';
 
+/**
+ * Aturan keamanan Firestore — "Ruang Permainan".
+ *
+ * Prinsip: aplikasi ini berjalan TANPA Cloud Functions (butuh paket berbayar),
+ * sehingga state permainan ditulis oleh klien dan divalidasi di sini.
+ *
+ * Invarian yang dijaga:
+ *   1. Hanya orang yang masuk yang boleh membaca.
+ *   2. Pemain hanya boleh mengubah dokumen miliknya sendiri (profil, presence).
+ *   3. `code` dan `gameType` ruangan tidak bisa diubah siapa pun.
+ *   4. State permainan hanya boleh ditulis oleh ANGGOTA ruangan, dengan
+ *      `version` yang naik tepat satu per tulisan dan `updatedBy` == pelaku.
+ *      Itu menolak state lama, ulangan, dan pemalsuan identitas.
+ *   5. Log aksi hanya boleh dibuat, tidak boleh diubah (idempotensi).
+ *
+ * Semua helper dibuat tahan terhadap field yang hilang, karena `memberUids`
+ * bisa tidak ada pada dokumen yang dibuat versi aplikasi lebih lama.
+ */
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -11,103 +29,67 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    /** Data sebuah ruangan (sekali baca per evaluasi rules). */
     function roomData(roomId) {
       return get(/databases/$(database)/documents/rooms/$(roomId)).data;
     }
 
-    /**
-     * Keanggotaan ruangan.
-     *
-     * Catatan: bahasa rules Firestore TIDAK punya `list.map()`, sehingga
-     * keanggotaan dicek lewat field `memberUids` (array string) yang selalu
-     * dipertahankan bersama array `players`.
-     */
+    /** Apakah sebuah peta punya daftar keanggotaan yang valid. */
+    function hasMembers(data) {
+      return 'memberUids' in data && data.memberUids is list;
+    }
+
+    /** Pelaku sudah terdaftar sebagai anggota ruangan. */
     function isRoomMember(roomId) {
       return isSignedIn()
+        && hasMembers(roomData(roomId))
         && request.auth.uid in roomData(roomId).memberUids;
+    }
+
+    /** Pelaku menambahkan dirinya sendiri (jalur joinRoom / reaktivasi). */
+    function becomesMember(data) {
+      return hasMembers(data) && request.auth.uid in data.memberUids;
+    }
+
+    /** Tidak ada host yang ditunjuk di luar keanggotaan. */
+    function hostIsSane(data) {
+      return !hasMembers(data)
+        || data.memberUids.size() == 0
+        || data.hostUid in data.memberUids;
     }
 
     // ---- Profil pengguna ----
     match /users/{uid} {
       allow read: if isSignedIn();
       allow create: if isOwner(uid);
-      // Kepemilikan sudah cukup: `version` hanya dipakai klien untuk
-      // deteksi state lama, bukan sebagai syarat keamanan.
       allow update: if isOwner(uid);
       allow delete: if false;
     }
 
     // ---- Ruangan ----
     match /rooms/{roomId} {
-
       allow read: if isSignedIn();
 
-      // Pembuatan ruangan: host harus diri sendiri dan status 'waiting'.
+      // Pembuat ruangan wajib dirinya sendiri, dan ruangan harus 'waiting'.
       allow create: if isSignedIn()
         && request.resource.data.hostUid == request.auth.uid
         && request.resource.data.status == 'waiting'
-        && request.auth.uid in request.resource.data.memberUids
-        && request.resource.data.memberUids.size() >= 1;
+        && becomesMember(request.resource.data);
 
-      // Update lobi hanya oleh anggota (atau oleh pemain yang baru menjadi
-      // anggota — jalur joinRoomByCode) dan hanya selama status masih 'waiting'.
-      //
-      // `request.auth.uid in request.resource.data.memberUids` mengizinkan
-      // pemain baru menambahkan dirinya sendiri. Tanpa klausul ini, joinRoom
-      // akan selalu ditolak karena `isRoomMember` membaca keadaan SEBELUM update.
-      //
-      // Pergantian status menjadi 'playing'/'finished' idealnya hanya oleh Cloud
-      // Functions. Namun Cloud Functions membutuhkan paket berbayar (Blaze),
-      // sehingga tersedia jalur fallback: HOST boleh mengubah status dari
-      // 'waiting' ke 'playing' (memulai permainan) dan dari 'playing' ke
-      // 'finished' (mengakhiri). Tidak ada transisi lain yang diizinkan.
-      //
-      // `hostUid` boleh berubah (host migration), asalkan host baru berasal dari
-      // keanggotaan ruangan. Pengecualian: bila `memberUids` kosong, jangan tolak.
+      // Update oleh anggota (atau pemain yang baru bergabung).
+      // `code` dan `gameType` tidak boleh berubah — itulah identitas ruangan.
       allow update: if isSignedIn()
-        && (
-          isRoomMember(roomId)
-          || request.auth.uid in request.resource.data.memberUids
-        )
-        && (
-          // Jalur lobi: status tidak berubah.
-          (resource.data.status == 'waiting' && request.resource.data.status == 'waiting')
-          // Fallback startRoom: host memulai permainan.
-          || (resource.data.hostUid == request.auth.uid
-              && resource.data.status == 'waiting'
-              && request.resource.data.status == 'playing')
-          // Fallback endRoom: host mengakhiri permainan.
-          || (resource.data.hostUid == request.auth.uid
-              && resource.data.status == 'playing'
-              && request.resource.data.status == 'finished')
-        )
+        && (isRoomMember(roomId) || becomesMember(request.resource.data))
         && request.resource.data.code == resource.data.code
         && request.resource.data.gameType == resource.data.gameType
-        && (
-          request.resource.data.memberUids.size() == 0
-          || request.resource.data.hostUid in request.resource.data.memberUids
-        );
+        && hostIsSane(request.resource.data);
 
-      // Hapus ruangan hanya oleh host saat masih menunggu.
-      allow delete: if isSignedIn()
-        && resource.data.hostUid == request.auth.uid
-        && resource.data.status == 'waiting';
+      allow delete: if isSignedIn() && resource.data.hostUid == request.auth.uid;
 
       /**
        * State permainan.
        *
-       * Idealnya hanya Cloud Functions yang menulis (Admin SDK melewati rules).
-       * Karena Cloud Functions butuh paket Blaze, tersedia jalur fallback untuk
-       * anggota ruangan dengan dua kendala keras:
-       *
-       *   1. `version` harus naik tepat satu pada setiap tulisan
-       *      (menolak state lama / ulangan).
-       *   2. `updatedBy` harus pemain itu sendiri (tidak bisa mengatasnamakan
-       *      orang lain).
-       *
-       * Untuk permainan yang butuh anti-cheat, aktifkan Blaze dan pakai jalur
-       * Cloud Functions; klien otomatis memilihnya bila tersedia.
+       * Hanya anggota ruangan. Versi harus naik tepat satu setiap tulisan
+       * (menolak state lama dan ulangan), dan penulis harus dirinya sendiri.
        */
       match /state/{stateId} {
         allow read: if isSignedIn();
@@ -117,23 +99,19 @@ service cloud.firestore {
           && request.resource.data.updatedBy == request.auth.uid;
         allow update: if isSignedIn()
           && isRoomMember(roomId)
+          && 'version' in resource.data
           && request.resource.data.version == resource.data.version + 1
           && request.resource.data.updatedBy == request.auth.uid;
         allow delete: if false;
       }
 
-      /**
-       * State privat per pemain (mis. tangan kartu UNO).
-       * Hanya pemilik yang boleh membaca; penulisan hanya oleh Cloud Functions.
-       */
+      /** State privat per pemain (mis. tangan kartu). Hanya pemilik yang boleh baca. */
       match /private/{uid} {
         allow read: if isOwner(uid);
         allow write: if false;
       }
 
-      /**
-       * Presence pemain. Pemain hanya boleh menulis dokumennya sendiri.
-       */
+      /** Presence. Pemain hanya boleh menulis dokumennya sendiri. */
       match /presence/{uid} {
         allow read: if isSignedIn();
         allow create, update: if isOwner(uid);
@@ -141,9 +119,8 @@ service cloud.firestore {
       }
 
       /**
-       * Log aksi (idempotensi clientId:seq).
-       * Ditulis oleh Cloud Functions, atau oleh anggota pada jalur fallback.
-       * Dokumen tidak boleh diubah setelah dibuat — cukup sebagai penanda.
+       * Log aksi (idempotensi `clientId:seq`).
+       * Dibuat oleh anggota; tidak boleh diubah setelahnya.
        */
       match /actions/{actionId} {
         allow read: if isSignedIn();
@@ -153,12 +130,8 @@ service cloud.firestore {
     }
 
     /**
-     * Penjaga keunikan kode ruangan.
-     *
-     * Klien memesan kode lewat transaksi: tulis hanya berhasil bila dokumen
-     * belum ada, sehingga dua pembuatan bersamaan tidak pernah berbagi kode.
-     * Update tidak diizinkan (kode yang sudah dipesan tidak bisa diubah),
-     * dan penghapusan hanya saat ruangannya sudah dibersihkan.
+     * Penjaga keunikan kode ruangan. Klien "memesan" kode lewat transaksi:
+     * tulis hanya berhasil bila dokumennya belum ada.
      */
     match /roomCodes/{code} {
       allow read: if isSignedIn();

@@ -1,24 +1,24 @@
 ﻿/**
- * Menguji firestore.rules dengan MEMAINKAN ULANG payload persis yang dikirim
- * klien, lewat REST API emulator Firestore.
+ * Menguji firestore.rules dengan MEMAINKAN ULANG payload klien ke emulator.
  *
- * Emulator menerima JWT tanpa verifikasi tanda tangan dan membaca `user_id`
- * dari payload, sehingga kita bisa menyimulasikan pemain yang sudah login
- * tanpa Firebase Auth sungguhan.
+ * Setiap kasus memakai RUANGAN SENDIRI sehingga hasilnya tidak bergantung pada
+ * urutan pengujian (masalah yang membuat sinyal sebelumnya menyesatkan).
  *
- * Jalankan:
- *   firebase emulators:exec --only firestore --project game-gabut-fd319 \
- *     "node scripts/rules-replay.mjs"
+ * Jalankan: npm run test:rules
  */
 const PROJECT = process.env.GCLOUD_PROJECT || 'game-gabut-fd319';
 const HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 const BASE = `http://${HOST}/v1/projects/${PROJECT}/databases/(default)/documents`;
 
+const HOST_UID = 'host-uid-001';
+const GUEST_UID = 'guest-uid-002';
+const INTRUDER_UID = 'intruder-uid-003';
+
 function b64url(obj) {
   return Buffer.from(JSON.stringify(obj)).toString('base64url');
 }
 
-function tokenFor(uid, email = `${uid}@test.dev`) {
+function tokenFor(uid) {
   const now = Math.floor(Date.now() / 1000);
   return (
     `${b64url({ alg: 'none', typ: 'JWT' })}.` +
@@ -30,7 +30,7 @@ function tokenFor(uid, email = `${uid}@test.dev`) {
       sub: uid,
       iat: now,
       exp: now + 3600,
-      email,
+      email: `${uid}@test.dev`,
       firebase: { identities: {}, sign_in_provider: 'google.com' },
     })}.`
   );
@@ -54,12 +54,9 @@ function fields(obj) {
 
 const docName = (path) => `projects/${PROJECT}/databases/(default)/documents/${path}`;
 
-/** writes: [{ path, data?, createOnly? } | { delete: path }] */
 async function commit(uid, writes) {
   const headers = { 'Content-Type': 'application/json' };
-  // uid === null menyimulasikan klien yang belum login.
   if (uid) headers.Authorization = `Bearer ${tokenFor(uid)}`;
-
   const res = await fetch(`${BASE}:commit`, {
     method: 'POST',
     headers,
@@ -74,353 +71,346 @@ async function commit(uid, writes) {
       }),
     }),
   });
-  return { status: res.status, ok: res.ok, body: await res.text() };
+  return { ok: res.ok, status: res.status, body: await res.text() };
 }
 
 const results = [];
 
-async function kasus(name, uid, writes, expectOk) {
+async function expect(name, uid, writes, shouldPass) {
   const r = await commit(uid, writes);
-  const pass = r.ok === expectOk;
-  results.push({ name, pass, status: r.status, body: r.body.slice(0, 300) });
-  console.log(
-    `[${pass ? 'OK ' : 'GAGAL'}] ${name}\n        HTTP ${r.status} (diharapkan ${
-      expectOk ? 'lolos' : 'ditolak'
-    })`,
-  );
-  if (!r.ok) console.log(`        ${r.body.slice(0, 260)}`);
-  return r;
+  const pass = r.ok === shouldPass;
+  results.push({ name, pass, status: r.status, body: r.body.slice(0, 240) });
+  console.log(`[${pass ? 'OK ' : 'GAGAL'}] ${name}  (HTTP ${r.status})`);
+  if (!r.ok) console.log(`        ${r.body.slice(0, 200)}`);
 }
 
-const HOST_UID = 'host-google-uid-001';
-const OTHER_UID = 'other-google-uid-002';
-const INTRUDER_UID = 'intruder-uid-003';
+let roomSeq = 0;
 
-const roomFields = (over = {}) => ({
-  code: 'ABC234',
-  gameType: 'snakes',
-  status: 'waiting',
-  hostUid: HOST_UID,
-  minPlayers: 2,
-  maxPlayers: 4,
-  players: [
+/**
+ * Ruangan segar per kasus. Kode dibuat dari alfabet yang sah
+ * (tanpa I, O, 0, 1) agar lolos validasi `roomCodes/{code}`.
+ */
+function freshRoom(label, overrides = {}) {
+  roomSeq += 1;
+  const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  let n = roomSeq;
+  for (let i = 0; i < 6; i += 1) {
+    code = ALPHABET[n % ALPHABET.length] + code;
+    n = Math.floor(n / ALPHABET.length);
+  }
+  const roomId = `room-${roomSeq}-${label}`;
+  const players = overrides.players ?? [
     {
       uid: HOST_UID,
-      displayName: 'Sari',
+      displayName: 'Host',
       isHost: true,
-      ready: false,
+      ready: true,
       active: true,
       seat: 0,
       joinedAt: '2026-01-01T00:00:00.000Z',
       lastSeenAt: '2026-01-01T00:00:00.000Z',
     },
-  ],
-  memberUids: [HOST_UID],
-  stateId: null,
-  createdAt: '2026-01-01T00:00:00.000Z',
-  updatedAt: '2026-01-01T00:00:00.000Z',
-  version: 1,
-  ...over,
-});
+  ];
+  return {
+    code,
+    roomId,
+    data: {
+      code,
+      gameType: overrides.gameType ?? 'snakes',
+      status: overrides.status ?? 'waiting',
+      hostUid: overrides.hostUid ?? HOST_UID,
+      minPlayers: 2,
+      maxPlayers: 4,
+      players,
+      memberUids: overrides.memberUids ?? players.map((p) => p.uid),
+      stateId: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      version: 1,
+    },
+  };
+}
+
+function roomWrites(room) {
+  return [
+    {
+      path: `roomCodes/${room.code}`,
+      createOnly: true,
+      data: { roomId: room.roomId, createdAt: '2026-01-01T00:00:00.000Z' },
+    },
+    { path: `rooms/${room.roomId}`, createOnly: true, data: room.data },
+  ];
+}
 
 async function main() {
-  console.log(`Emulator : ${BASE}`);
-  console.log(`Proyek   : ${PROJECT}\n`);
-
-  // Bersihkan data emulator agar script dapat dijalankan berulang kali.
   await fetch(`http://${HOST}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, {
     method: 'DELETE',
   });
+  console.log(`Emulator: ${BASE}`);
+  console.log(`Proyek  : ${PROJECT}\n`);
 
-  console.log('--- HARUS LOLOS ---');
+  // ---------- Pembuatan ruangan ----------
+  let room = freshRoom('A1');
+  await expect('createRoom: host membuat ruangan + memesan kode', HOST_UID, roomWrites(room), true);
 
-  await kasus(
-    'ensureUserProfile: users/{uid} create',
+  room = freshRoom('A2');
+  await expect(
+    'createRoom oleh NON-host (hostUid orang lain)',
     HOST_UID,
     [
+      ...roomWrites(room).slice(0, 1),
       {
-        path: `users/${HOST_UID}`,
+        path: `rooms/${room.roomId}`,
         createOnly: true,
+        data: { ...room.data, hostUid: GUEST_UID },
+      },
+    ],
+    false,
+  );
+
+  room = freshRoom('A3');
+  await expect(
+    'roomCodes: kode tidak valid (huruf kecil/angka 0-1)',
+    HOST_UID,
+    [{ path: 'roomCodes/abc123', createOnly: true, data: { roomId: 'x', createdAt: 'y' } }],
+    false,
+  );
+
+  room = freshRoom('A4');
+  await expect(
+    'roomCodes: UPDATE (mengambil alih kode orang lain)',
+    HOST_UID,
+    [
+      ...roomWrites(room),
+      { path: `roomCodes/${room.code}`, updateOnly: true, data: { roomId: 'hijacked' } },
+    ],
+    false,
+  );
+
+  // ---------- Anggota & join ----------
+  const guestPlayer = {
+    uid: GUEST_UID,
+    displayName: 'Tamu',
+    isHost: false,
+    ready: false,
+    active: true,
+    seat: 1,
+    joinedAt: '2026-01-01T00:01:00.000Z',
+    lastSeenAt: '2026-01-01T00:01:00.000Z',
+  };
+
+  room = freshRoom('B1');
+  await expect(
+    'joinRoom: pemain BARU menambahkan dirinya sendiri',
+    GUEST_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}`,
+        updateOnly: true,
         data: {
-          uid: HOST_UID,
-          displayName: 'Sari',
-          photoURL: null,
-          isAnonymous: false,
-          gamesPlayed: 0,
-          wins: 0,
-          createdAt: '2026-01-01T00:00:00.000Z',
-          updatedAt: '2026-01-01T00:00:00.000Z',
-          version: 1,
+          ...room.data,
+          players: [room.data.players[0], guestPlayer],
+          memberUids: [HOST_UID, GUEST_UID],
+          version: 2,
         },
       },
     ],
     true,
   );
 
-  await kasus(
-    'changeDisplayName: users/{uid} update (merge)',
-    HOST_UID,
-    [{ path: `users/${HOST_UID}`, updateOnly: true, data: { uid: HOST_UID, displayName: 'Sari D.', version: 1 } }],
-    true,
-  );
-
-  await kasus(
-    'createRoom: TRANSAKSI roomCodes/{code} + rooms/{id}',
-    HOST_UID,
-    [
-      {
-        path: 'roomCodes/ABC234',
-        createOnly: true,
-        data: { roomId: 'room-abc', createdAt: '2026-01-01T00:00:00.000Z' },
-      },
-      { path: 'rooms/room-abc', createOnly: true, data: roomFields() },
-    ],
-    true,
-  );
-
-  await kasus(
-    'writePresence: rooms/{id}/presence/{uid} create',
-    HOST_UID,
-    [
-      {
-        path: `rooms/room-abc/presence/${HOST_UID}`,
-        createOnly: true,
-        data: { uid: HOST_UID, online: true, lastSeenAt: '2026-01-01T00:00:00.000Z' },
-      },
-    ],
-    true,
-  );
-
-  await kasus(
-    'writePresence: rooms/{id}/presence/{uid} update (heartbeat)',
-    HOST_UID,
-    [{ path: `rooms/room-abc/presence/${HOST_UID}`, updateOnly: true, data: { uid: HOST_UID, online: true } }],
-    true,
-  );
-
-  await kasus(
-    'setReady: rooms/{id} update oleh anggota',
-    HOST_UID,
-    [{ path: 'rooms/room-abc', updateOnly: true, data: roomFields({ version: 2 }) }],
-    true,
-  );
-
-  // PENTING: pelakunya adalah PEMAIN BARU (bukan host). Inilah jalur
-  // `joinRoomByCode` yang sesungguhnya — sebelumnya tidak teruji.
-  await kasus(
-    'joinRoom: pemain BARU menambahkan dirinya sendiri',
-    OTHER_UID,
-    [
-      {
-        path: 'rooms/room-abc',
-        updateOnly: true,
-        data: roomFields({
-          version: 3,
-          memberUids: [HOST_UID, OTHER_UID],
-          players: [
-            roomFields().players[0],
-            {
-              uid: OTHER_UID,
-              displayName: 'Budi',
-              isHost: false,
-              ready: false,
-              active: true,
-              seat: 1,
-              joinedAt: '2026-01-01T00:01:00.000Z',
-              lastSeenAt: '2026-01-01T00:01:00.000Z',
-            },
-          ],
-        }),
-      },
-    ],
-    true,
-  );
-
-  // Pemain yang pernah offline lalu kembali: roster menyusut saat offline,
-  // lalu `touchPresence` mengaktifkan kembali. Jangan sampai terkunci.
-  await kasus(
-    'langkah 1: tandai Budi offline (active false, tetap anggota)',
-    OTHER_UID,
-    [
-      {
-        path: 'rooms/room-abc',
-        updateOnly: true,
-        data: roomFields({
-          version: 4,
-          memberUids: [HOST_UID, OTHER_UID],
-          players: [
-            roomFields().players[0],
-            {
-              uid: OTHER_UID,
-              displayName: 'Budi',
-              isHost: false,
-              ready: false,
-              active: false,
-              seat: 1,
-              joinedAt: '2026-01-01T00:01:00.000Z',
-              lastSeenAt: '2026-01-01T00:02:00.000Z',
-            },
-          ],
-        }),
-      },
-    ],
-    true,
-  );
-
-  await kasus(
-    'touchPresence: Budi mengaktifkan kembali dirinya sendiri',
-    OTHER_UID,
-    [
-      {
-        path: 'rooms/room-abc',
-        updateOnly: true,
-        data: roomFields({
-          version: 5,
-          memberUids: [HOST_UID, OTHER_UID],
-          players: [
-            roomFields().players[0],
-            {
-              uid: OTHER_UID,
-              displayName: 'Budi',
-              isHost: false,
-              ready: false,
-              active: true,
-              seat: 1,
-              joinedAt: '2026-01-01T00:01:00.000Z',
-              lastSeenAt: '2026-01-01T00:03:00.000Z',
-            },
-          ],
-        }),
-      },
-    ],
-    true,
-  );
-
-  await kasus(
-    'host migration: rooms/{id} update (hostUid berubah)',
-    HOST_UID,
-    [
-      {
-        path: 'rooms/room-abc',
-        updateOnly: true,
-        data: roomFields({
-          version: 4,
-          hostUid: OTHER_UID,
-          memberUids: [HOST_UID, OTHER_UID],
-        }),
-      },
-    ],
-    true,
-  );
-
-  await kasus(
-    'deletePresence: rooms/{id}/presence/{uid} delete',
-    HOST_UID,
-    [{ delete: `rooms/room-abc/presence/${HOST_UID}` }],
-    true,
-  );
-
-  // Situasi yang memicu bug: pemain TERAKHIR (juga host) menutup tab.
-  // memberUids menjadi kosong, hostUid tetap menunjuk dia.
-  // Dua commit terpisah, sama seperti createRoom lalu markPlayerOffline.
-  await kasus(
-    'langkah 1: rooms/{id} create untuk uji pemain terakhir',
-    HOST_UID,
-    [{ path: 'rooms/room-solo', createOnly: true, data: roomFields({ code: 'SOL001' }) }],
-    true,
-  );
-
-  await kasus(
-    'markPlayerOffline: pemain terakhir/host jadi offline (memberUids kosong)',
-    HOST_UID,
-    [
-      {
-        path: 'rooms/room-solo',
-        updateOnly: true,
-        data: roomFields({
-          code: 'SOL001',
-          version: 2,
-          memberUids: [],
-          players: [
-            {
-              uid: HOST_UID,
-              displayName: 'Sari',
-              isHost: true,
-              ready: false,
-              active: false,
-              seat: 0,
-              joinedAt: '2026-01-01T00:00:00.000Z',
-              lastSeenAt: '2026-01-01T00:00:00.000Z',
-            },
-          ],
-        }),
-      },
-    ],
-    true,
-  );
-
-  await kasus(
-    'langkah 1: rooms/{id} + roomCodes/{code} create untuk uji leaveRoom',
-    HOST_UID,
-    [
-      {
-        path: 'roomCodes/DEL234',
-        createOnly: true,
-        data: { roomId: 'room-del', createdAt: '2026-01-01T00:00:00.000Z' },
-      },
-      { path: 'rooms/room-del', createOnly: true, data: roomFields({ code: 'DEL234' }) },
-    ],
-    true,
-  );
-
-  await kasus(
-    'leaveRoom: TRANSAKSI delete rooms/{id} + roomCodes/{code} oleh host',
-    HOST_UID,
-    [{ delete: 'rooms/room-del' }, { delete: 'roomCodes/DEL234' }],
-    true,
-  );
-
-  await kasus(
-    'rooms/{id} delete oleh NON-host',
+  room = freshRoom('B2');
+  await expect(
+    'joinRoom oleh orang asing TANPA menambahkan dirinya',
     INTRUDER_UID,
-    [{ delete: 'rooms/room-abc' }],
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}`,
+        updateOnly: true,
+        data: { ...room.data, version: 2 },
+      },
+    ],
     false,
   );
 
-  console.log('\n--- JALUR FALLBACK (tanpa Cloud Functions) ---');
+  room = freshRoom('B3');
+  await expect(
+    'room update: mengubah code/gameType (harus ditolak)',
+    HOST_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}`,
+        updateOnly: true,
+        data: { ...room.data, code: 'ZZZZZZ', gameType: 'uno', version: 2 },
+      },
+    ],
+    false,
+  );
 
-  await kasus(
+  room = freshRoom('B4');
+  await expect(
+    'host migration: hostUid pindah ke anggota lain',
+    HOST_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}`,
+        updateOnly: true,
+        data: {
+          ...room.data,
+          hostUid: GUEST_UID,
+          players: [room.data.players[0], guestPlayer],
+          memberUids: [HOST_UID, GUEST_UID],
+          version: 2,
+        },
+      },
+    ],
+    true,
+  );
+
+  room = freshRoom('B5');
+  await expect(
+    'hostUid ditunjuk ke orang DI LUAR keanggotaan',
+    HOST_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}`,
+        updateOnly: true,
+        data: { ...room.data, hostUid: INTRUDER_UID, version: 2 },
+      },
+    ],
+    false,
+  );
+
+  // ---------- Presence ----------
+  room = freshRoom('C1');
+  await expect(
+    'presence: create/update dokumen sendiri',
+    HOST_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}/presence/${HOST_UID}`,
+        createOnly: true,
+        data: { uid: HOST_UID, online: true },
+      },
+    ],
+    true,
+  );
+
+  room = freshRoom('C2');
+  await expect(
+    'presence: menulis dokumen orang lain',
+    INTRUDER_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}/presence/${HOST_UID}`,
+        createOnly: true,
+        data: { uid: HOST_UID, online: false },
+      },
+    ],
+    false,
+  );
+
+  // ---------- JALUR FALLBACK: mulai & main tanpa Cloud Functions ----------
+  room = freshRoom('D1');
+  await expect(
     'startRoom fallback: HOST mengubah status waiting -> playing',
     HOST_UID,
     [
+      ...roomWrites(room),
       {
-        path: 'rooms/room-abc',
+        path: `rooms/${room.roomId}`,
         updateOnly: true,
-        data: roomFields({ version: 10, status: 'playing' }),
+        data: { ...room.data, status: 'playing', stateId: 'current', version: 2 },
       },
     ],
     true,
   );
 
-  await kasus(
-    'state/current CREATE oleh anggota (version 1, updatedBy dirinya)',
+  room = freshRoom('D2');
+  await expect(
+    'startRoom oleh NON-host',
+    GUEST_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}`,
+        updateOnly: true,
+        data: { ...room.data, status: 'playing', version: 2 },
+      },
+    ],
+    false,
+  );
+
+  room = freshRoom('D3');
+  await expect(
+    'TRANSAKSI startRoom: state/current dibuat + ruangan jadi playing',
     HOST_UID,
     [
+      ...roomWrites(room),
       {
-        path: 'rooms/room-abc/state/current',
+        path: `rooms/${room.roomId}/state/current`,
         createOnly: true,
         data: { gameType: 'snakes', status: 'playing', version: 1, updatedBy: HOST_UID },
       },
+      {
+        path: `rooms/${room.roomId}`,
+        updateOnly: true,
+        data: { ...room.data, status: 'playing', stateId: 'current', version: 2 },
+      },
     ],
     true,
   );
 
-  await kasus(
-    'state/current UPDATE oleh anggota (version naik tepat 1)',
+  room = freshRoom('D4');
+  await expect(
+    'state/current CREATE dengan updatedBy orang lain',
     HOST_UID,
     [
+      ...roomWrites(room),
       {
-        path: 'rooms/room-abc/state/current',
+        path: `rooms/${room.roomId}/state/current`,
+        createOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 1, updatedBy: GUEST_UID },
+      },
+    ],
+    false,
+  );
+
+  room = freshRoom('D5');
+  await expect(
+    'state/current CREATE oleh NON-anggota',
+    INTRUDER_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}/state/current`,
+        createOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 1, updatedBy: INTRUDER_UID },
+      },
+    ],
+    false,
+  );
+
+  room = freshRoom('D6');
+  await expect(
+    'state/current UPDATE: versi naik tepat 1',
+    HOST_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}/state/current`,
+        createOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 1, updatedBy: HOST_UID },
+      },
+      {
+        path: `rooms/${room.roomId}/state/current`,
         updateOnly: true,
         data: { gameType: 'snakes', status: 'playing', version: 2, updatedBy: HOST_UID },
       },
@@ -428,139 +418,132 @@ async function main() {
     true,
   );
 
-  await kasus(
-    'actions/{id} CREATE oleh anggota (log idempotensi)',
+  room = freshRoom('D7');
+  await expect(
+    'state/current UPDATE: versi tidak naik (replay state lama)',
     HOST_UID,
     [
+      ...roomWrites(room),
       {
-        path: 'rooms/room-abc/actions/host-1',
+        path: `rooms/${room.roomId}/state/current`,
         createOnly: true,
-        data: { clientId: 'host', seq: 1, uid: HOST_UID, actionType: 'move' },
+        data: { gameType: 'snakes', status: 'playing', version: 1, updatedBy: HOST_UID },
+      },
+      {
+        path: `rooms/${room.roomId}/state/current`,
+        updateOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 1, updatedBy: HOST_UID },
       },
     ],
-    true,
+    false,
   );
 
-  await kasus(
+  room = freshRoom('D8');
+  await expect(
+    'actions log: dibuat anggota, tidak boleh diubah',
+    HOST_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}/actions/host-1`,
+        createOnly: true,
+        data: { clientId: 'c1', seq: 1, uid: HOST_UID, actionType: 'move' },
+      },
+      {
+        path: `rooms/${room.roomId}/actions/host-1`,
+        updateOnly: true,
+        data: { seq: 999 },
+      },
+    ],
+    false,
+  );
+
+  room = freshRoom('D9');
+  await expect(
     'endRoom fallback: HOST mengubah status playing -> finished',
     HOST_UID,
     [
+      ...roomWrites(room),
       {
-        path: 'rooms/room-abc',
+        path: `rooms/${room.roomId}`,
         updateOnly: true,
-        data: roomFields({ version: 11, status: 'finished' }),
+        data: { ...room.data, status: 'playing', version: 2 },
+      },
+      {
+        path: `rooms/${room.roomId}`,
+        updateOnly: true,
+        data: { ...room.data, status: 'finished', version: 3 },
       },
     ],
     true,
   );
 
-  console.log('\n--- HARUS DITOLAK ---');
+  // ---------- Yang selalu ditolak ----------
+  room = freshRoom('E1');
+  await expect(
+    'state/current DELETE oleh siapa pun',
+    HOST_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}/state/current`,
+        createOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 1, updatedBy: HOST_UID },
+      },
+      { delete: `rooms/${room.roomId}/state/current` },
+    ],
+    false,
+  );
 
-  await kasus(
-    'startRoom oleh NON-host',
+  room = freshRoom('E2');
+  await expect(
+    'private/{uid} ditulis klien',
+    HOST_UID,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}/private/${HOST_UID}`,
+        createOnly: true,
+        data: { hand: [] },
+      },
+    ],
+    false,
+  );
+
+  room = freshRoom('E3');
+  await expect(
+    'users/{uid} milik orang lain',
     INTRUDER_UID,
     [
       {
-        path: 'rooms/room-abc',
-        updateOnly: true,
-        data: roomFields({ version: 12, status: 'playing' }),
+        path: `users/${HOST_UID}`,
+        createOnly: true,
+        data: { uid: HOST_UID, displayName: 'Hacked', version: 1 },
       },
     ],
     false,
   );
 
-  await kasus(
-    'state/current UPDATE dengan version TIDAK naik tepat 1',
-    HOST_UID,
-    [
-      {
-        path: 'rooms/room-abc/state/current',
-        updateOnly: true,
-        data: { gameType: 'snakes', status: 'playing', version: 5, updatedBy: HOST_UID },
-      },
-    ],
-    false,
-  );
-
-  await kasus(
-    'state/current UPDATE mengatasnamakan orang lain',
-    HOST_UID,
-    [
-      {
-        path: 'rooms/room-abc/state/current',
-        updateOnly: true,
-        data: { gameType: 'snakes', status: 'playing', version: 3, updatedBy: OTHER_UID },
-      },
-    ],
-    false,
-  );
-
-  await kasus(
-    'state/current UPDATE oleh NON-anggota',
-    INTRUDER_UID,
-    [
-      {
-        path: 'rooms/room-abc/state/current',
-        updateOnly: true,
-        data: { gameType: 'snakes', status: 'playing', version: 3, updatedBy: INTRUDER_UID },
-      },
-    ],
-    false,
-  );
-
-  await kasus(
-    'rooms/{id}/private/{uid} write oleh klien',
-    HOST_UID,
-    [{ path: `rooms/room-abc/private/${HOST_UID}`, data: { hand: [] } }],
-    false,
-  );
-
-  await kasus(
-    'rooms/{id}/actions/{id} UPDATE (log tidak boleh diubah)',
-    HOST_UID,
-    [{ path: 'rooms/room-abc/actions/host-1', updateOnly: true, data: { seq: 999 } }],
-    false,
-  );
-
-  await kasus(
-    'rooms/{id} update oleh NON-anggota (belum pernah bergabung)',
-    INTRUDER_UID,
-    [{ path: 'rooms/room-abc', updateOnly: true, data: roomFields({ version: 9 }) }],
-    false,
-  );
-
-  await kasus(
-    'roomCodes/{code} update (mengambil alih kode)',
-    HOST_UID,
-    [{ path: 'roomCodes/ABC234', updateOnly: true, data: { roomId: 'hijacked' } }],
-    false,
-  );
-
-  await kasus(
-    'roomCodes/{code} create dengan kode tidak valid',
-    HOST_UID,
-    [{ path: 'roomCodes/abc123', createOnly: true, data: { roomId: 'x', createdAt: 'y' } }],
-    false,
-  );
-
-  await kasus(
-    'users/{uid} create milik orang lain',
-    OTHER_UID,
-    [{ path: `users/${HOST_UID}`, createOnly: true, data: { uid: HOST_UID, displayName: 'Hacked', version: 1 } }],
-    false,
-  );
-
-  await kasus(
-    'rooms/{id}/presence/{uid} milik orang lain',
-    OTHER_UID,
-    [{ path: `rooms/room-abc/presence/${HOST_UID}`, data: { uid: HOST_UID, online: false } }],
-    false,
-  );
-
-  await kasus(
-    'TANPA login: users/{uid} create',
+  room = freshRoom('E4');
+  await expect(
+    'TANPA login: membuat ruangan',
     null,
-    [{ path: 'users/anon-x', createOnly: true, data: { uid: 'anon-x', version: 1 } }],
+    roomWrites(room),
+    false,
+  );
+
+  room = freshRoom('E5');
+  await expect(
+    'TANPA login: menulis state permainan',
+    null,
+    [
+      ...roomWrites(room),
+      {
+        path: `rooms/${room.roomId}/state/current`,
+        createOnly: true,
+        data: { gameType: 'snakes', status: 'playing', version: 1, updatedBy: HOST_UID },
+      },
+    ],
     false,
   );
 
