@@ -50,9 +50,18 @@ export interface JoinRoomInput {
   displayName: string;
 }
 
-/** Membangun `memberUids` dari daftar pemain aktif. */
+/**
+ * Membangun `memberUids` dari roster pemain.
+ *
+ * Makna "anggota" di sini adalah **pernah bergabung dan belum keluar**, bukan
+ * "sedang aktif". Status hidup/mati ada di `players[].active`.
+ *
+ * Ini penting: bila `memberUids` ikut dikosongkan saat pemain offline, tidak
+ * ada seorang pun yang lolos `isRoomMember` untuk mengaktifkan kembali dirinya
+ * — ruangan jadi terkunci selamanya.
+ */
 export function toMemberUids(players: readonly RoomPlayer[]): string[] {
-  return players.filter((p) => p.active).map((p) => p.uid);
+  return players.map((p) => p.uid);
 }
 
 /** Kode error yang dikembalikan roomService / Cloud Functions. */

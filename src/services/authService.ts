@@ -1,15 +1,18 @@
 import {
   GoogleAuthProvider,
+  getRedirectResult,
   linkWithPopup,
   onAuthStateChanged,
   signInAnonymously,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
   updateProfile,
   type User,
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { getDb, getFirebaseAuth } from '@/lib/firebase';
+import { shouldFallbackToRedirect } from '@/services/firebaseErrors';
 import { createInitialProfile, type UserProfile } from '@/types/user';
 
 const googleProvider = new GoogleAuthProvider();
@@ -25,9 +28,43 @@ export async function signInAnonymous(): Promise<User> {
   return credential.user;
 }
 
-/** Masuk dengan akun Google. */
-export async function signInWithGoogle(): Promise<User> {
-  const credential = await signInWithPopup(getFirebaseAuth(), googleProvider);
+/**
+ * Masuk dengan akun Google.
+ *
+ * Mencoba pop-up lebih dulu. Bila pop-up diblokir/ditutup browser, otomatis
+ * beralih ke alur redirect agar pengguna tetap bisa masuk. Pada alur redirect
+ * fungsi ini mengembalikan `null` karena halaman akan dimuat ulang — hasilnya
+ * dipulihkan oleh `completeRedirectSignIn()`.
+ */
+export async function signInWithGoogle(): Promise<User | null> {
+  const firebaseAuth = getFirebaseAuth();
+
+  try {
+    const credential = await signInWithPopup(firebaseAuth, googleProvider);
+    const fallbackName = credential.user.displayName ?? 'Pemain Google';
+    await ensureUserProfile(credential.user, fallbackName);
+    return credential.user;
+  } catch (error) {
+    const code = (error as { code?: string }).code ?? '';
+
+    if (shouldFallbackToRedirect(code)) {
+      // Pop-up tidak bisa dipakai di kondisi ini — alihkan ke redirect.
+      await signInWithRedirect(firebaseAuth, googleProvider);
+      return null;
+    }
+
+    throw error;
+  }
+}
+
+/**
+ * Menyelesaikan alur `signInWithRedirect` setelah halaman dimuat ulang.
+ * Mengembalikan `null` bila tidak ada alur redirect yang tertunda.
+ */
+export async function completeRedirectSignIn(): Promise<User | null> {
+  const credential = await getRedirectResult(getFirebaseAuth());
+  if (!credential) return null;
+
   const fallbackName = credential.user.displayName ?? 'Pemain Google';
   await ensureUserProfile(credential.user, fallbackName);
   return credential.user;
@@ -37,7 +74,7 @@ export async function signInWithGoogle(): Promise<User> {
  * Upgrade sesi anonim ke akun Google tanpa kehilangan progres.
  * Jika sesi sudah Google, kembalikan user apa adanya.
  */
-export async function upgradeAnonymousToGoogle(): Promise<User> {
+export async function upgradeAnonymousToGoogle(): Promise<User | null> {
   const current = getFirebaseAuth().currentUser;
   if (!current) {
     return signInWithGoogle();
@@ -45,9 +82,19 @@ export async function upgradeAnonymousToGoogle(): Promise<User> {
   if (!current.isAnonymous) {
     return current;
   }
-  const credential = await linkWithPopup(current, googleProvider);
-  await ensureUserProfile(credential.user, credential.user.displayName ?? 'Pemain Google');
-  return credential.user;
+  try {
+    const credential = await linkWithPopup(current, googleProvider);
+    await ensureUserProfile(credential.user, credential.user.displayName ?? 'Pemain Google');
+    return credential.user;
+  } catch (error) {
+    const code = (error as { code?: string }).code ?? '';
+    if (shouldFallbackToRedirect(code)) {
+      // Tautan pop-up gagal — pakai alur redirect penuh.
+      await signInWithRedirect(getFirebaseAuth(), googleProvider);
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function signOut(): Promise<void> {

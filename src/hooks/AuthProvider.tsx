@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useState, type ReactNode }
 import type { User } from 'firebase/auth';
 import {
   changeDisplayName,
+  completeRedirectSignIn,
   ensureUserProfile,
   loadUserProfile,
   signInAnonymous,
@@ -16,6 +17,7 @@ import {
   resolveDisplayName,
   type ProfileState,
 } from '@/types/user';
+import { describeFirebaseError } from '@/services/firebaseErrors';
 import { AuthContext, type UseAuthResult } from '@/hooks/useAuth';
 
 const initialProfileState: ProfileState = {
@@ -70,6 +72,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unsubscribe = watchAuth((nextUser) => {
         void handleUser(nextUser);
       });
+
+      // Menyelesaikan alur signInWithRedirect bila ada (pop-up diblokir
+      // sebelumnya, lalu aplikasi beralih ke redirect).
+      void completeRedirectSignIn().catch((error: unknown) => {
+        if (cancelled) return;
+        dispatch({
+          type: 'error',
+          message: describeFirebaseError(error, 'Login Google').message,
+        });
+      });
     } catch (error) {
       dispatch({
         type: 'error',
@@ -85,10 +97,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const runAuthAction = useCallback(
-    async (action: () => Promise<User>, fallbackName: string) => {
+    async (action: () => Promise<User | null>, fallbackName: string) => {
       dispatch({ type: 'reset' });
       try {
         const nextUser = await action();
+
+        // `null` berarti aplikasi sedang dialihkan ke alur redirect (pop-up
+        // diblokir). Halaman akan dimuat ulang, jadi tidak perlu melakukan apa pun.
+        if (!nextUser) return;
+
         setUser(nextUser);
         try {
           const profile = await ensureUserProfile(nextUser, fallbackName);
@@ -101,7 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         dispatch({
           type: 'error',
-          message: error instanceof Error ? error.message : 'Autentikasi gagal.',
+          message: describeFirebaseError(error, 'Login').message,
         });
         throw error;
       }

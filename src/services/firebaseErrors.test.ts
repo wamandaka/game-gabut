@@ -1,7 +1,76 @@
 import { describe, expect, it } from 'vitest';
-import { describeFirebaseError } from './firebaseErrors';
+import { describeFirebaseError, shouldFallbackToRedirect } from './firebaseErrors';
 
-describe('describeFirebaseError', () => {
+describe('error Firebase Auth — pesan yang bisa ditindaklanjuti', () => {
+  it('unauthorized-domain menyebut langkah Authorized domains', () => {
+    const result = describeFirebaseError(
+      { code: 'auth/unauthorized-domain', message: 'Firebase: domain not allowed.' },
+      'Login Google',
+    );
+    expect(result.message).toContain('Authorized domains');
+    expect(result.message).toContain('workers.dev');
+  });
+
+  it('ADMIN_ONLY_OPERATION dijelaskan sebagai Anonymous yang belum aktif', () => {
+    const result = describeFirebaseError(
+      { code: 'ADMIN_ONLY_OPERATION', message: 'ADMIN_ONLY_OPERATION' },
+      'Masuk sebagai Tamu',
+    );
+    expect(result.message).toMatch(/anonim/i);
+    expect(result.message).toContain('Sign-in method');
+  });
+
+  it('auth/admin-restricted-operation juga dipetakan ke Anonymous', () => {
+    const result = describeFirebaseError({
+      code: 'auth/admin-restricted-operation',
+      message: 'Firebase: Error (auth/admin-restricted-operation).',
+    });
+    expect(result.message).toMatch(/anonim/i);
+  });
+
+  it('operation-not-allowed menyebut pengaktifan provider', () => {
+    const result = describeFirebaseError({ code: 'auth/operation-not-allowed' });
+    expect(result.message).toContain('Sign-in method');
+  });
+
+  it('popup-blocked menyarankan izin pop-up dan alih halaman', () => {
+    const result = describeFirebaseError({ code: 'auth/popup-blocked' });
+    expect(result.message).toMatch(/pop-up/i);
+  });
+
+  it('gagalnya jaringan disebut sebagai masalah koneksi', () => {
+    const result = describeFirebaseError({ code: 'auth/network-request-failed' });
+    expect(result.message).toMatch(/koneksi/i);
+  });
+
+  it('kode auth selalu membawa konteks operasi', () => {
+    const result = describeFirebaseError({ code: 'auth/popup-blocked' }, 'Login Google');
+    expect(result.message.startsWith('Login Google gagal:')).toBe(true);
+  });
+
+  it('error yang bukan auth tetap diproses sebagai error umum', () => {
+    const result = describeFirebaseError({ code: 'permission-denied', message: 'x' }, 'Membuat ruangan');
+    expect(result.message).toContain('firestore:rules');
+    expect(result.message).not.toContain('Sign-in method');
+  });
+});
+
+describe('shouldFallbackToRedirect', () => {
+  it('true untuk kegagalan pop-up', () => {
+    expect(shouldFallbackToRedirect('auth/popup-blocked')).toBe(true);
+    expect(shouldFallbackToRedirect('auth/popup-closed-by-user')).toBe(true);
+    expect(shouldFallbackToRedirect('auth/cancelled-popup-request')).toBe(true);
+  });
+
+  it('false untuk kegagalan lain', () => {
+    expect(shouldFallbackToRedirect('auth/unauthorized-domain')).toBe(false);
+    expect(shouldFallbackToRedirect('auth/network-request-failed')).toBe(false);
+    expect(shouldFallbackToRedirect('permission-denied')).toBe(false);
+    expect(shouldFallbackToRedirect('')).toBe(false);
+  });
+});
+
+describe('describeFirebaseError — error non-auth', () => {
   it('permission-denied menunjuk ke penerapan firestore.rules', () => {
     const result = describeFirebaseError(
       { code: 'permission-denied', message: 'Missing or insufficient permissions.' },

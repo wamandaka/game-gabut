@@ -27,8 +27,12 @@ interface RoomRow {
   version: number;
 }
 
+/**
+ * Keanggotaan ruangan = pernah bergabung dan belum keluar (bukan "sedang aktif").
+ * Lihat `toMemberUids` di src/types/room.ts untuk alasannya.
+ */
 function memberUidsOf(players: RoomPlayerRow[]): string[] {
-  return players.filter((p) => p.active).map((p) => p.uid);
+  return players.map((p) => p.uid);
 }
 
 function nowIso(): string {

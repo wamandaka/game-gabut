@@ -50,16 +50,23 @@ service cloud.firestore {
         && request.auth.uid in request.resource.data.memberUids
         && request.resource.data.memberUids.size() >= 1;
 
-      // Update lobi hanya oleh anggota dan hanya selama status masih 'waiting'.
+      // Update lobi hanya oleh anggota (atau oleh pemain yang baru menjadi
+      // anggota — jalur joinRoomByCode) dan hanya selama status masih 'waiting'.
+      //
+      // `request.auth.uid in request.resource.data.memberUids` mengizinkan
+      // pemain baru menambahkan dirinya sendiri. Tanpa klausul ini, joinRoom
+      // akan selalu ditolak karena `isRoomMember` membaca keadaan SEBELUM update.
+      //
       // Pergantian status menjadi 'playing'/'finished' hanya boleh dilakukan
       // Cloud Functions (Admin SDK tidak melewati rules ini).
       //
-      // `hostUid` boleh berubah (host migration saat host lama keluar), asalkan
-      // host baru berasal dari keanggotaan ruangan. Pengecualian: ketika tidak
-      // ada anggota aktif tersisa (mis. pemain terakhir menutup tab), `memberUids`
-      // menjadi kosong dan hostUid masih menunjuk pemain itu — jangan ditolak.
+      // `hostUid` boleh berubah (host migration), asalkan host baru berasal dari
+      // keanggotaan ruangan. Pengecualian: bila `memberUids` kosong, jangan tolak.
       allow update: if isSignedIn()
-        && isRoomMember(roomId)
+        && (
+          isRoomMember(roomId)
+          || request.auth.uid in request.resource.data.memberUids
+        )
         && resource.data.status == 'waiting'
         && request.resource.data.status == 'waiting'
         && request.resource.data.code == resource.data.code

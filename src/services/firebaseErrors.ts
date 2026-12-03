@@ -30,6 +30,9 @@ export function describeFirebaseError(
   const code = typeof like.code === 'string' ? like.code : 'unknown';
   const raw = typeof like.message === 'string' ? like.message : String(error ?? '');
 
+  const auth = describeAuthError(code);
+  if (auth) return { code, message: `${context} gagal: ${auth}` };
+
   switch (code) {
     case 'permission-denied':
       return {
@@ -83,4 +86,61 @@ export function describeFirebaseError(
 
 function trimDetail(message: string): string {
   return message.replace(/\s+/g, ' ').replace(/^Firebase:\s*/i, '').trim().slice(0, 200);
+}
+
+/**
+ * Penanganan khusus kode error Firebase Auth.
+ * Mengembalikan `null` bila bukan kode auth, agar diproses sebagai error umum.
+ */
+function describeAuthError(code: string): string | null {
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      return (
+        'domain situs ini belum terdaftar di Firebase. Buka Firebase Console → ' +
+        'Authentication → Settings → Authorized domains, lalu tambahkan domain ' +
+        'tempat aplikasi di-host (mis. game-gabut.xxx.workers.dev untuk Cloudflare).'
+      );
+    case 'auth/operation-not-allowed':
+      return (
+        'provider login ini belum diaktifkan. Buka Firebase Console → ' +
+        'Authentication → Sign-in method lalu aktifkan provider yang dipakai.'
+      );
+    case 'auth/admin-restricted-operation':
+    case 'ADMIN_ONLY_OPERATION':
+      return (
+        'login Tamu (anonim) belum diaktifkan. Buka Firebase Console → ' +
+        'Authentication → Sign-in method → Anonymous → Enable. ' +
+        'Sementara itu, gunakan tombol Masuk dengan Google.'
+      );
+    case 'auth/popup-blocked':
+      return (
+        'browser memblokir jendela pop-up login. Izinkan pop-up untuk situs ini, ' +
+        'lalu coba lagi — atau gunakan tombol Masuk dengan Google yang memakai alih halaman.'
+      );
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'jendela login ditutup sebelum selesai. Silakan coba lagi.';
+    case 'auth/network-request-failed':
+      return 'koneksi jaringan terputus saat login. Periksa koneksi Anda lalu coba lagi.';
+    case 'auth/too-many-requests':
+      return 'terlalu banyak percobaan login. Tunggu beberapa menit lalu coba lagi.';
+    case 'auth/account-exists-with-different-credential':
+      return (
+        'email ini sudah terdaftar dengan metode login lain. ' +
+        'Gunakan metode yang pernah Anda pakai sebelumnya.'
+      );
+    case 'auth/user-disabled':
+      return 'akun ini dinonaktifkan. Hubungi pengelola aplikasi.';
+    default:
+      return null;
+  }
+}
+
+/** Apakah kegagalan ini karena pop-up yang diblokir/ditutup, sehingga perlu fallback redirect. */
+export function shouldFallbackToRedirect(code: string): boolean {
+  return (
+    code === 'auth/popup-blocked' ||
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request'
+  );
 }

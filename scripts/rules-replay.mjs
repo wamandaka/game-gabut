@@ -205,9 +205,11 @@ async function main() {
     true,
   );
 
+  // PENTING: pelakunya adalah PEMAIN BARU (bukan host). Inilah jalur
+  // `joinRoomByCode` yang sesungguhnya — sebelumnya tidak teruji.
   await kasus(
-    'joinRoom: rooms/{id} update (player baru + memberUids)',
-    HOST_UID,
+    'joinRoom: pemain BARU menambahkan dirinya sendiri',
+    OTHER_UID,
     [
       {
         path: 'rooms/room-abc',
@@ -226,6 +228,66 @@ async function main() {
               seat: 1,
               joinedAt: '2026-01-01T00:01:00.000Z',
               lastSeenAt: '2026-01-01T00:01:00.000Z',
+            },
+          ],
+        }),
+      },
+    ],
+    true,
+  );
+
+  // Pemain yang pernah offline lalu kembali: roster menyusut saat offline,
+  // lalu `touchPresence` mengaktifkan kembali. Jangan sampai terkunci.
+  await kasus(
+    'langkah 1: tandai Budi offline (active false, tetap anggota)',
+    OTHER_UID,
+    [
+      {
+        path: 'rooms/room-abc',
+        updateOnly: true,
+        data: roomFields({
+          version: 4,
+          memberUids: [HOST_UID, OTHER_UID],
+          players: [
+            roomFields().players[0],
+            {
+              uid: OTHER_UID,
+              displayName: 'Budi',
+              isHost: false,
+              ready: false,
+              active: false,
+              seat: 1,
+              joinedAt: '2026-01-01T00:01:00.000Z',
+              lastSeenAt: '2026-01-01T00:02:00.000Z',
+            },
+          ],
+        }),
+      },
+    ],
+    true,
+  );
+
+  await kasus(
+    'touchPresence: Budi mengaktifkan kembali dirinya sendiri',
+    OTHER_UID,
+    [
+      {
+        path: 'rooms/room-abc',
+        updateOnly: true,
+        data: roomFields({
+          version: 5,
+          memberUids: [HOST_UID, OTHER_UID],
+          players: [
+            roomFields().players[0],
+            {
+              uid: OTHER_UID,
+              displayName: 'Budi',
+              isHost: false,
+              ready: false,
+              active: true,
+              seat: 1,
+              joinedAt: '2026-01-01T00:01:00.000Z',
+              lastSeenAt: '2026-01-01T00:03:00.000Z',
             },
           ],
         }),

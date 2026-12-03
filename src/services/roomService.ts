@@ -383,16 +383,35 @@ export async function listWaitingRooms(gameType: GameType, max = 12): Promise<Ro
 }
 
 /** Menyentuh `lastSeenAt` semua pemain aktif (presence ringan). */
+/**
+ * Menandai pemain ONLINE: mengaktifkan kembali `active` di roster dan
+ * menyentuh `lastSeenAt`.
+ *
+ * Penting: ini pasangan dari `markPlayerOffline`. Tanpa jalur kembali ini,
+ * pemain yang pernah ditandai offline (mis. oleh efek mount ganda React
+ * StrictMode, atau saat menyambung ulang) tidak akan pernah muncul lagi di
+ * daftar pemain.
+ */
 export async function touchPresence(roomId: string, uid: string): Promise<void> {
   const roomRef = doc(getDb(), ROOMS, roomId);
   await runTransaction(getDb(), async (transaction) => {
     const snapshot = await transaction.get(roomRef);
     if (!snapshot.exists()) return;
     const room = toRoom(snapshot.id, snapshot.data());
+
     const players = room.players.map((p) =>
       p.uid === uid ? { ...p, lastSeenAt: nowIso(), active: true } : p,
     );
-    transaction.update(roomRef, { players, updatedAt: serverTimestamp() });
+    const wasMember = room.memberUids.includes(uid);
+    const isMember = players.some((p) => p.uid === uid && p.active);
+
+    transaction.update(roomRef, {
+      players,
+      // Pulihkan keanggotaan bila sebelumnya sempat dikosongkan.
+      ...(wasMember && isMember ? {} : { memberUids: toMemberUids(players) }),
+      updatedAt: serverTimestamp(),
+      version: room.version + 1,
+    });
   });
 }
 
