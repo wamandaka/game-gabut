@@ -149,6 +149,37 @@ function describeRoomFailure<T>(error: unknown, context: string): RoomResult<T> 
   return err(described.code as RoomErrorCode, described.message);
 }
 
+/**
+ * Menjalankan operasi transaksi dengan percobaan ulang saat terjadi tabrakan.
+ *
+ * SDK Firestore hanya me-retry kode `ABORTED`. Tabrakan optimistis antar
+ * transaksi sering muncul sebagai `FAILED_PRECONDITION` ("the stored version
+ * does not match the required base version") — dan itu TIDAK di-retry, walau
+ * sebenarnya aman dicoba lagi. Presence sangat rawan memicunya karena
+ * `touchPresence` berjalan berbarengan saat mount (termasuk mount ganda
+ * React StrictMode di mode dev).
+ */
+async function withRetry<T>(fn: () => Promise<T>, attempts = 4): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      const code = (error as { code?: string }).code ?? '';
+      const message = (error as Error)?.message ?? '';
+      const retryable =
+        code === 'aborted' ||
+        code === 'unavailable' ||
+        code === 'failed-precondition' ||
+        /does not match the required base version/i.test(message);
+      if (!retryable || attempt === attempts - 1) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 80 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
 /** Mencari ruangan berdasarkan kode (6 karakter). */
 export async function findRoomByCode(code: string): Promise<Room | null> {
   const normalized = normalizeRoomCode(code);
@@ -394,25 +425,31 @@ export async function listWaitingRooms(gameType: GameType, max = 12): Promise<Ro
  */
 export async function touchPresence(roomId: string, uid: string): Promise<void> {
   const roomRef = doc(getDb(), ROOMS, roomId);
-  await runTransaction(getDb(), async (transaction) => {
-    const snapshot = await transaction.get(roomRef);
-    if (!snapshot.exists()) return;
-    const room = toRoom(snapshot.id, snapshot.data());
+  await withRetry(() =>
+    runTransaction(getDb(), async (transaction) => {
+      const snapshot = await transaction.get(roomRef);
+      if (!snapshot.exists()) return;
+      const room = toRoom(snapshot.id, snapshot.data());
 
-    const players = room.players.map((p) =>
-      p.uid === uid ? { ...p, lastSeenAt: nowIso(), active: true } : p,
-    );
-    const wasMember = room.memberUids.includes(uid);
-    const isMember = players.some((p) => p.uid === uid && p.active);
+      const player = room.players.find((p) => p.uid === uid);
+      // Kasus paling sering: pemain sudah aktif dan sudah anggota.
+      // Lewati tulisan sepenuhnya supaya tidak memicu tabrakan transaksi
+      // (heartbeat berjalan tiap 15 detik untuk setiap pemain).
+      if (player?.active && room.memberUids.includes(uid)) return;
 
-    transaction.update(roomRef, {
-      players,
-      // Pulihkan keanggotaan bila sebelumnya sempat dikosongkan.
-      ...(wasMember && isMember ? {} : { memberUids: toMemberUids(players) }),
-      updatedAt: serverTimestamp(),
-      version: room.version + 1,
-    });
-  });
+      const players = room.players.map((p) =>
+        p.uid === uid ? { ...p, lastSeenAt: nowIso(), active: true } : p,
+      );
+
+      transaction.update(roomRef, {
+        players,
+        // Pulihkan keanggotaan bila sebelumnya sempat dikosongkan.
+        ...(room.memberUids.includes(uid) ? {} : { memberUids: toMemberUids(players) }),
+        updatedAt: serverTimestamp(),
+        version: room.version + 1,
+      });
+    }),
+  );
 }
 
 /**
@@ -425,37 +462,39 @@ export async function markPlayerOffline(
 ): Promise<RoomResult<{ hostUid: string } | null>> {
   const roomRef = doc(getDb(), ROOMS, roomId);
   try {
-    return await runTransaction(getDb(), async (transaction) => {
-      const snapshot = await transaction.get(roomRef);
-      if (!snapshot.exists()) return ok(null);
+    return await withRetry(() =>
+      runTransaction(getDb(), async (transaction) => {
+        const snapshot = await transaction.get(roomRef);
+        if (!snapshot.exists()) return ok(null);
 
-      const room = toRoom(snapshot.id, snapshot.data());
-      const players = room.players.map((p) =>
-        p.uid === uid ? { ...p, active: false, ready: false, lastSeenAt: nowIso() } : p,
-      );
-
-      let hostUid = room.hostUid;
-      const host = players.find((p) => p.uid === hostUid);
-      if (room.status === 'waiting' && (!host || !host.active)) {
-        const elected = electNewHost(
-          players.map((p) => ({ uid: p.uid, joinedAt: p.joinedAt, active: p.active })),
+        const room = toRoom(snapshot.id, snapshot.data());
+        const players = room.players.map((p) =>
+          p.uid === uid ? { ...p, active: false, ready: false, lastSeenAt: nowIso() } : p,
         );
-        if (elected) {
-          hostUid = elected;
-          for (const player of players) player.isHost = player.uid === hostUid;
+
+        let hostUid = room.hostUid;
+        const host = players.find((p) => p.uid === hostUid);
+        if (room.status === 'waiting' && (!host || !host.active)) {
+          const elected = electNewHost(
+            players.map((p) => ({ uid: p.uid, joinedAt: p.joinedAt, active: p.active })),
+          );
+          if (elected) {
+            hostUid = elected;
+            for (const player of players) player.isHost = player.uid === hostUid;
+          }
         }
-      }
 
-      transaction.update(roomRef, {
-        players,
-        memberUids: toMemberUids(players),
-        hostUid,
-        updatedAt: serverTimestamp(),
-        version: room.version + 1,
-      });
+        transaction.update(roomRef, {
+          players,
+          memberUids: toMemberUids(players),
+          hostUid,
+          updatedAt: serverTimestamp(),
+          version: room.version + 1,
+        });
 
-      return ok({ hostUid });
-    });
+        return ok({ hostUid });
+      }),
+    );
   } catch (error) {
     return describeRoomFailure(error, 'Memperbarui presence');
   }

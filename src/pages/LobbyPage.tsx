@@ -56,6 +56,12 @@ export default function LobbyPage() {
     navigate(`/play/${room.id}`);
   };
 
+  /** Keluar ruangan lalu kembali ke beranda (jangan tinggalkan pengguna di lobi kosong). */
+  const handleLeave = async () => {
+    await leaveRoom();
+    navigate('/', { replace: true });
+  };
+
   const copyCode = async () => {
     try {
       await navigator.clipboard.writeText(room.code);
@@ -110,7 +116,7 @@ export default function LobbyPage() {
                 {loading ? 'Memulai…' : 'Mulai permainan'}
               </button>
 
-              <button type="button" onClick={() => void leaveRoom()} className="btn-ghost px-5 py-3">
+              <button type="button" onClick={() => void handleLeave()} className="btn-ghost px-5 py-3">
                 Keluar ruangan
               </button>
 

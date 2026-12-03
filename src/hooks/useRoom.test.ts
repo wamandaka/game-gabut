@@ -192,6 +192,50 @@ describe('useRoom — pemulihan state dari URL', () => {
     expect(mocks.subscribeToRoom.mock.calls[0]![0]).toBe('room-9');
   });
 
+  it('setelah leaveRoom tidak menempel kembali ke ruangan yang sama', async () => {
+    mocks.leaveRoom.mockResolvedValue({ ok: true, data: null });
+
+    const { useRoom } = await load();
+    const { result } = renderHook(({ id }: { id: string }) => useRoom('u1', 'Sari', id), {
+      initialProps: { id: 'room-1' },
+    });
+
+    await waitFor(() => expect(mocks.subscribeToRoom).toHaveBeenCalledTimes(1));
+    act(() => emit!(ROOM));
+    await waitFor(() => expect(result.current.room).not.toBeNull());
+
+    await act(async () => {
+      await result.current.leaveRoom();
+    });
+
+    expect(result.current.room).toBeNull();
+    expect(result.current.notFound).toBe(false);
+    expect(result.current.error).toBeNull();
+    // Parameter rute masih 'room-1', tetapi jangan berlangganan ulang ke sana.
+    expect(mocks.subscribeToRoom).toHaveBeenCalledTimes(1);
+  });
+
+  it('setelah leaveRoom, pindah ke ruangan LAIN tetap berlangganan', async () => {
+    mocks.leaveRoom.mockResolvedValue({ ok: true, data: null });
+
+    const { useRoom } = await load();
+    const { result, rerender } = renderHook(({ id }: { id: string }) => useRoom('u1', 'Sari', id), {
+      initialProps: { id: 'room-1' },
+    });
+
+    await waitFor(() => expect(mocks.subscribeToRoom).toHaveBeenCalledTimes(1));
+    act(() => emit!(ROOM));
+    await waitFor(() => expect(result.current.room).not.toBeNull());
+
+    await act(async () => {
+      await result.current.leaveRoom();
+    });
+
+    rerender({ id: 'room-2' });
+    await waitFor(() => expect(mocks.subscribeToRoom).toHaveBeenCalledTimes(2));
+    expect(mocks.subscribeToRoom.mock.calls[1]![0]).toBe('room-2');
+  });
+
   it('leaveRoom membersihkan room dan target langganan', async () => {
     mocks.leaveRoom.mockResolvedValue({ ok: true, data: null });
 

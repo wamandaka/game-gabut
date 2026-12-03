@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Room, RoomResult } from '@/types/room';
 import type { GameType } from '@/types/game';
 import {
@@ -51,12 +51,30 @@ export function useRoom(
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /**
+   * Ruangan yang baru saja sengaja kita tinggalkan.
+   *
+   * Diperlukan karena setelah `leaveRoom`, parameter rute masih memuat ID yang
+   * sama untuk sesaat — tanpa penanda ini, efek di bawah akan menempel kembali
+   * ke ruangan yang sudah kita tinggalkan (bahkan sudah dihapus) dan menampilkan
+   * "Ruangan tidak ditemukan".
+   */
+  const leftRoomIdRef = useRef<string | null>(null);
+
   /** Nama yang selalu tersedia untuk dikirim ke server. */
   const resolvedName = displayName?.trim() || 'Tamu';
 
   // Ikuti perubahan rute (mis. pindah antar ruangan).
   useEffect(() => {
     if (roomIdFromRoute && roomIdFromRoute !== targetRoomId) {
+      if (leftRoomIdRef.current === roomIdFromRoute) {
+        // Baru saja keluar dari ruangan ini — jangan tempel kembali.
+        leftRoomIdRef.current = null;
+        return;
+      }
+      // Ruangan lain: lupakan penanda "baru saja keluar" agar navigasi
+      // balik ke ruangan sebelumnya tetap bekerja di kemudian hari.
+      leftRoomIdRef.current = null;
       setTargetRoomId(roomIdFromRoute);
       setNotFound(false);
     }
@@ -148,9 +166,11 @@ export function useRoom(
     setLoading(true);
     try {
       await leaveRoom(targetRoomId, uid);
+      leftRoomIdRef.current = targetRoomId;
       setRoom(null);
       setTargetRoomId(null);
       setNotFound(false);
+      setError(null);
     } finally {
       setLoading(false);
     }
