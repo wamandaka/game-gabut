@@ -1,11 +1,13 @@
 node_modules
 dist
 dist-ssr
+dist-wrangler
 *.local
 .env
 .env.*
 !.env.example
 .firebase
+.wrangler
 firebase-debug.log
 firestore-debug.log
 functions/lib

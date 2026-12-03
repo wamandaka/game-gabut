@@ -1,0 +1,24 @@
+// Konfigurasi Cloudflare Workers / Pages untuk "Ruang Permainan".
+//
+// Sengaja dibuat eksplisit agar Wrangler TIDAK perlu mendeteksi framework
+// secara otomatis. Tanpa berkas ini, Wrangler mencoba mengonfigurasi Vite
+// sendiri dan gagal pada proyek yang memakai Vite 5:
+//   "The version of Vite used in the project cannot be automatically configured"
+//
+// Build tetap dilakukan oleh perintah `npm run build` (lihat `build` di bawah),
+// sehingga keluaran yang sama dengan `firebase deploy` tetap berlaku.
+{
+  "name": "game-gabut",
+  "compatibility_date": "2025-11-01",
+
+  // Build dikerjakan lebih dulu oleh Cloudflare (npm run build) menghasilkan dist/.
+  // Aturan cache header berada di `public/_headers` (konvensi Cloudflare),
+  // bukan di berkas ini.
+  "assets": {
+    "directory": "./dist",
+
+    // Aplikasi memakai client-side routing (React Router).
+    // Tanpa ini, membuka /room/ABC234 secara langsung akan 404.
+    "not_found_handling": "single-page-application"
+  }
+}

@@ -298,7 +298,7 @@ firebase emulators:start --only firestore,auth
 
 ## Pengujian
 
-### Unit test (Vitest) — 218 test
+### Unit test (Vitest) — 236 test
 
 ```bash
 npm test
@@ -316,6 +316,8 @@ Cakupan per acceptance criteria:
 | Reducer profil (`profileReducer`) + resolusi nama tampilan | `src/types/user.test.ts` | 20 |
 | Penerjemah error Firebase ke pesan yang bisa ditindaklanjuti | `src/services/firebaseErrors.test.ts` | 11 |
 | Penjaga versi + anti-duplikasi aksi | `src/services/stateSync.test.ts` | 13 |
+| Instance Firebase asli (regresi bug Proxy `cast()`) | `src/lib/firebase.test.ts` | 7 |
+| Pemulihan state ruangan dari URL | `src/hooks/useRoom.test.ts` | 11 |
 | Aturan ruangan (kursi, host migration, siap) | `src/services/roomRules.test.ts` | 24 |
 | Generator/validator kode ruangan | `src/utils/roomCode.test.ts` | 10 |
 
@@ -388,13 +390,46 @@ firebase deploy --only hosting
 firebase deploy --only firestore:rules,firestore:indexes
 firebase deploy --only functions
 ```
+  ### 3. Verifikasi
 
-### 3. Verifikasi
+  1. Buka URL hosting, lalu masuk dengan akun Google.
+  2. Buat ruangan dan coba tulis langsung ke `rooms/{id}/state` dari konsol browser —
+     harus ditolak Firestore.
+  3. Dua perangkat berbeda masuk ke ruangan yang sama dan menyelesaikan satu giliran.
 
-1. Buka URL hosting, lalu masuk sebagai tamu.
-2. Buat ruangan dan coba tulis langsung ke `rooms/{id}/state` dari konsol browser —
-   harus ditolak Firestore.
-3. Dua perangkat berbeda masuk ke ruangan yang sama dan menyelesaikan satu giliran.
+### Deploy ke Cloudflare (Workers / Pages)
+
+Proyek ini juga siap di-deploy ke Cloudflare lewat `wrangler.jsonc`. Konfigurasi itu
+sengaja **eksplisit** supaya Wrangler tidak mencoba mendeteksi framework sendiri —
+tanpa berkas ini, Wrangler gagal pada Vite 5 dengan pesan:
+
+```
+The version of Vite used in the project ("5.4.21") cannot be automatically configured
+```
+
+Yang perlu disiapkan:
+
+1. **Build variable** `VITE_FIREBASE_*` di Cloudflare → *Workers & Pages → Settings →
+   Variables and Secrets*. Tandai sebagai **Build variable** (bukan runtime secret),
+   karena nilai ini disuntik saat `vite build`.
+2. Perintah build: `npm run build`, direktori output: `dist`.
+3. `npm run build` kini **gagal dengan pesan jelas** bila variabel Firebase belum ada
+   (lihat `scripts/check-env.mjs`), jadi Anda tidak akan meng-deploy situs yang
+   menampilkan “Firebase belum diatur”.
+
+Cek konfigurasi tanpa meng-upload:
+
+```bash
+npm run build
+npx wrangler deploy --dry-run --outdir=dist-wrangler
+```
+
+`not_found_handling: "single-page-application"` sudah disetel karena aplikasi memakai
+client-side routing — tanpa itu, membuka `/room/ABC234` secara langsung akan 404.
+Aturan cache header ada di `public/_headers`.
+
+> Firebase Hosting (`firebase.json`) tetap bisa dipakai sebagai alternatif; kedua
+> jalur menyajikan artefak `dist/` yang sama.
 
 > **Catatan billing.** Cloud Functions v2 (termasuk `submitGameAction` yang menjalankan
 > reducer permainan secara otoritatif) membutuhkan **rencana Blaze**. Tanpa billing,
