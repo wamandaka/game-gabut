@@ -11,11 +11,17 @@
   "name": "game-gabut",
   "compatibility_date": "2025-11-01",
 
+  // Entrypoint Worker EKSPLISIT.
+  // Tanpa baris ini, Cloudflare bisa memakai skrip template "Hello World"
+  // yang dibuat saat proyek dibuat di dashboard.
+  "main": "worker/index.ts",
+
   // Build dikerjakan lebih dulu oleh Cloudflare (npm run build) menghasilkan dist/.
   // Aturan cache header berada di `public/_headers` (konvensi Cloudflare),
   // bukan di berkas ini.
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
 
     // Aplikasi memakai client-side routing (React Router).
     // Tanpa ini, membuka /room/ABC234 secara langsung akan 404.

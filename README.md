@@ -472,6 +472,37 @@ Artinya provider **Anonymous belum diaktifkan**. Buka Firebase Console →
    # bandingkan dengan VITE_FIREBASE_PROJECT_ID di .env
    ```
 
+### Deploy ke Cloudflare tapi yang muncul “Hello World”
+
+Itu respons bawaan **template Worker** yang dibuat Cloudflare saat proyek dibuat di
+dashboard — bukan aplikasi Anda. Penyebabnya: tidak ada entry point Worker yang
+eksplisit, sehingga Cloudflare memakai skrip templatenya.
+
+Sudah diperbaiki dengan `worker/index.ts` yang ditunjuk oleh `main` di `wrangler.jsonc`:
+
+```jsonc
+"main": "worker/index.ts",
+"assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application" }
+```
+
+Worker ini mendelegasikan seluruh permintaan ke binding `ASSETS`, jadi yang dilayani
+adalah isi `dist/` apa pun isi template dashboard.
+
+Bila masih muncul setelah push, periksa tiga hal di Cloudflare:
+
+1. **Deploy command** = `npx wrangler deploy`, **Build command** = `npm run build`.
+2. Di tab *Settings → Build* (Workers Builds), pastikan **Build output directory**
+   memuat `dist` dan tidak ada konfigurasi entry point lain yang menimpa `wrangler.jsonc`.
+3. Pastikan Anda membuka URL **production**, bukan preview/deployment lama.
+
+Cek lokal sebelum push:
+
+```bash
+npm run build
+npx wrangler deploy --dry-run --outdir=dist-wrangler
+# pastikan yang muncul: index.js (worker) + "Read 31 files from the assets directory"
+```
+
 ### Lobi berputar terus (“Menyiapkan lobi”) setelah reload
 
 Ini bug yang sudah diperbaiki: `useRoom` hanya berlangganan bila `room.id` sudah
