@@ -23,6 +23,9 @@ import {
 
 beforeEach(() => {
   vi.unstubAllEnvs();
+  // Pastikan kita menguji perilaku BAWAAN, bukan yang dipengaruhi .env lokal.
+  vi.stubEnv('VITE_USE_CLOUD_FUNCTIONS', '');
+  vi.stubEnv('VITE_USE_EMULATORS', '');
   vi.clearAllMocks();
   resetCloudFunctionsState();
 });

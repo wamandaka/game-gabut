@@ -63,3 +63,14 @@ if (missing.length > 0) {
 }
 
 console.log(`[check-env] Konfigurasi Firebase lengkap (${REQUIRED.length} variabel).`);
+
+// VITE_USE_EMULATORS=true menunjuk SDK ke emulator lokal (localhost:8080/9099).
+// Bila ikut ter-build ke produksi, situs live akan mencari emulator dan gagal.
+const emulators = process.env.VITE_USE_EMULATORS ?? fileEnv.VITE_USE_EMULATORS ?? '';
+if (String(emulators).trim().toLowerCase() === 'true') {
+  console.warn('');
+  console.warn('[check-env] PERHATIAN: VITE_USE_EMULATORS=true.');
+  console.warn('[check-env] Build ini menunjuk ke emulator lokal, BUKAN Firebase produksi.');
+  console.warn('[check-env] Jangan deploy build ini. Untuk produksi, kosongkan atau isi "false".');
+  console.warn('');
+}

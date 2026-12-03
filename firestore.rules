@@ -33,14 +33,27 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/rooms/$(roomId)).data;
     }
 
-    /** Apakah sebuah peta punya daftar keanggotaan yang valid. */
-    function hasMembers(data) {
-      return 'memberUids' in data && data.memberUids is list;
+    function roomExists(roomId) {
+      return exists(/databases/$(database)/documents/rooms/$(roomId));
     }
 
-    /** Pelaku sudah terdaftar sebagai anggota ruangan. */
+    /**
+     * Apakah sebuah peta punya daftar keanggotaan yang valid.
+     *
+     * WAJIB tahan terhadap `null`: `get(...).data` bernilai null ketika
+     * dokumen belum ada. Tanpa penjagaan ini, transaksi yang membuat ruangan
+     * DAN state sekaligus akan gagal dengan "Null value error".
+     */
+    function hasMembers(data) {
+      return data is map
+        && 'memberUids' in data
+        && data.memberUids is list;
+    }
+
+    /** Pelaku sudah terdaftar sebagai anggota ruangan yang sudah ada. */
     function isRoomMember(roomId) {
       return isSignedIn()
+        && roomExists(roomId)
         && hasMembers(roomData(roomId))
         && request.auth.uid in roomData(roomId).memberUids;
     }
