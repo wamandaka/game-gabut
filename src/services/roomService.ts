@@ -15,8 +15,7 @@ import {
   type DocumentData,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
-import { httpsCallable } from 'firebase/functions';
-import { getDb, getFns } from '@/lib/firebase';
+import { getDb } from '@/lib/firebase';
 import { GAME_RULES } from '@/config/constants';
 import type { GameType } from '@/types/game';
 import type {
@@ -30,6 +29,7 @@ import type {
 import { toMemberUids } from '@/types/room';
 import { electNewHost, nextAvailableSeat, playerLimits, validatePlayerCount } from './roomRules';
 import { describeFirebaseError } from './firebaseErrors';
+import { callWithFallback } from './cloudFunctions';
 import { startRoomLocally } from './localGameHost';
 import { generateRoomCode, isValidRoomCode, normalizeRoomCode } from '@/utils/roomCode';
 
@@ -369,39 +369,21 @@ export async function setReady(
 }
 
 /**
- * Apakah Cloud Functions tidak dapat dihubungi (belum ter-deploy / proyek belum
- * di paket Blaze). Pada kondisi itu klien beralih ke jalur lokal.
- */
-function isFunctionsUnavailable(error: unknown): boolean {
-  const code = (error as { code?: string }).code ?? '';
-  const message = (error as Error)?.message ?? '';
-  return (
-    code === 'not-found' ||
-    code === 'unavailable' ||
-    code === 'functions/endpoint-not-found' ||
-    /failed to fetch|networkerror|network request failed|err_failed|cors|load failed/i.test(message)
-  );
-}
-
-/**
  * Memulai permainan.
  *
- * Mencoba Cloud Function `startRoom` lebih dulu (otoritatif, butuh paket Blaze).
- * Bila Cloud Functions tidak tersedia, memakai jalur lokal yang menjalankan
+ * Memakai Cloud Function `startRoom` bila `VITE_USE_CLOUD_FUNCTIONS=true`
+ * (atau emulator aktif) dan endpoint tersedia. Pada Spark plan / kondisi
+ * offline Cloud Functions, langsung memakai jalur lokal yang menjalankan
  * reducer yang sama dalam transaksi Firestore.
  */
 export async function startRoom(roomId: string, actorUid: string): Promise<RoomResult<Room>> {
-  try {
-    const callable = httpsCallable<{ roomId: string }, { room: Room }>(getFns(), 'startRoom');
-    const result = await callable({ roomId });
-    return ok(result.data.room);
-  } catch (error) {
-    if (!isFunctionsUnavailable(error)) {
-      return describeRoomFailure(error, 'Memulai permainan');
-    }
-    // Cloud Functions tidak tersedia — jalankan logika yang sama di klien.
-    return startRoomLocally(roomId, actorUid);
-  }
+  return callWithFallback<{ roomId: string }, { room: Room }, RoomResult<Room>>({
+    name: 'startRoom',
+    payload: { roomId },
+    onSuccess: (data) => ok(data.room),
+    fallback: () => startRoomLocally(roomId, actorUid),
+    onError: (error) => describeRoomFailure(error, 'Memulai permainan'),
+  });
 }
 
 /** Mendengarkan perubahan dokumen ruangan secara real-time. */

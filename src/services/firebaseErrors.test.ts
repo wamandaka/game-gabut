@@ -145,4 +145,13 @@ describe('describeFirebaseError — error non-auth', () => {
     });
     expect(result.message.length).toBeLessThan(260);
   });
+
+  it('menormalisasi prefix functions/ pada error callable', () => {
+    const result = describeFirebaseError(
+      { code: 'functions/permission-denied', message: 'Hanya host.' },
+      'Memulai permainan',
+    );
+    expect(result.code).toBe('permission-denied');
+    expect(result.message).toContain('Memulai permainan gagal');
+  });
 });

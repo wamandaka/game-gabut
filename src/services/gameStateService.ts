@@ -1,6 +1,5 @@
 import { doc, onSnapshot, type DocumentData } from 'firebase/firestore';
-import { httpsCallable } from 'firebase/functions';
-import { getDb, getFns } from '@/lib/firebase';
+import { getDb } from '@/lib/firebase';
 import type { ActionResult, BaseGameState, GameType } from '@/types/game';
 import { redactForPlayer as redactUno } from '@/games/uno/engine';
 import { redactForPlayer as redactImpostor } from '@/games/impostor/engine';
@@ -11,6 +10,7 @@ import {
   staleVersionWarning,
   type SyncWarning,
 } from './stateSync';
+import { callWithFallback } from './cloudFunctions';
 import { submitGameActionLocally } from './localGameHost';
 
 /** Path dokumen state permainan publik. */
@@ -116,37 +116,18 @@ export interface SubmitActionResult {
 }
 
 /**
- * Apakah Cloud Functions tidak dapat dihubungi (belum ter-deploy / belum paket Blaze).
- */
-function isFunctionsUnavailable(error: unknown): boolean {
-  const code = (error as { code?: string }).code ?? '';
-  const message = (error as Error)?.message ?? '';
-  return (
-    code === 'not-found' ||
-    code === 'unavailable' ||
-    code === 'functions/endpoint-not-found' ||
-    /failed to fetch|networkerror|network request failed|err_failed|cors|load failed/i.test(message)
-  );
-}
-
-/**
- * Mengirim aksi pemain ke Cloud Function `submitGameAction`.
+ * Mengirim aksi pemain ke Cloud Function `submitGameAction` (bila diaktifkan)
+ * atau langsung ke transaksi Firestore lokal (`localGameHost`).
  *
- * Cloud Function menjalankan reducer permainan di dalam transaksi Firestore
- * sehingga dua aksi simultan pada giliran yang sama tidak merusak state.
- * Bila Cloud Functions tidak tersedia (proyek belum di paket Blaze), klien
- * menjalankan reducer yang sama dalam transaksi lokal — lihat `localGameHost`.
+ * Keduanya menjalankan reducer permainan yang sama persis di dalam transaksi
+ * Firestore sehingga dua aksi simultan pada giliran yang sama tidak merusak state.
  */
 export async function submitGameAction(input: SubmitActionInput): Promise<SubmitActionResult> {
-  try {
-    const callable = httpsCallable<SubmitActionInput, { state: BaseGameState }>(
-      getFns(),
-      'submitGameAction',
-    );
-    const result = await callable(input);
-    return { ok: true, state: result.data.state };
-  } catch (error) {
-    if (isFunctionsUnavailable(error)) {
+  return callWithFallback<SubmitActionInput, { state: BaseGameState }, SubmitActionResult>({
+    name: 'submitGameAction',
+    payload: input,
+    onSuccess: (data) => ({ ok: true, state: data.state }),
+    fallback: async () => {
       const local = await submitGameActionLocally({
         roomId: input.roomId,
         uid: input.uid,
@@ -162,15 +143,16 @@ export async function submitGameAction(input: SubmitActionInput): Promise<Submit
         code: 'action-failed',
         message: local.message ?? 'Aksi gagal diproses.',
       };
-    }
-
-    const err = error as { code?: string; message?: string };
-    return {
-      ok: false,
-      code: err.code ?? 'action-failed',
-      message: err.message ?? 'Aksi gagal diproses.',
-    };
-  }
+    },
+    onError: (error) => {
+      const err = error as { code?: string; message?: string };
+      return {
+        ok: false,
+        code: err.code ?? 'action-failed',
+        message: err.message ?? 'Aksi gagal diproses.',
+      };
+    },
+  });
 }
 
 /** Menerapkan hasil reducer lokal (optimistic) lalu mengembalikannya. */

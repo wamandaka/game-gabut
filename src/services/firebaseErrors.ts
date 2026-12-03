@@ -33,7 +33,9 @@ export function describeFirebaseError(
   const auth = describeAuthError(code);
   if (auth) return { code, message: `${context} gagal: ${auth}` };
 
-  switch (code) {
+  const normalizedCode = code.startsWith('functions/') ? code.slice('functions/'.length) : code;
+
+  switch (normalizedCode) {
     case 'permission-denied':
       return {
         code: 'permission-denied',
