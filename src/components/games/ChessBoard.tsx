@@ -37,10 +37,10 @@ export function ChessBoard({ state, myUid, onMove, onResign }: ChessBoardProps) 
   const [selected, setSelected] = useState<string | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string } | null>(null);
 
+  // Warna diambil dari state pemain, bukan dari urutan array.
   const myColor = useMemo(() => {
     if (!myUid) return null;
-    const index = state.players.findIndex((p) => p.uid === myUid);
-    return index === 0 ? 'w' : 'b';
+    return state.players.find((p) => p.uid === myUid)?.color ?? null;
   }, [myUid, state.players]);
 
   const isMyTurn = Boolean(myUid) && state.currentTurnUid === myUid;

@@ -102,11 +102,12 @@ export function applyGameAction(
   switch (state.gameType) {
     case 'chess':
       return chessReducer(state, action as ChessAction, {
-        players: state.players.map((p, index) => ({
+        // Warna diambil dari state sendiri, bukan dari urutan array.
+        players: state.players.map((p) => ({
           uid: p.uid,
           displayName: p.displayName,
           seat: p.seat,
-          color: index === 0 ? ('w' as const) : ('b' as const),
+          color: p.color,
         })),
         now: context.now,
       }) as ActionResult<AnyGameState>;

@@ -18,7 +18,19 @@ export interface ChessMoveRecord {
   moveNumber: number;
 }
 
-export interface ChessState extends BaseGameState {
+/**
+ * Pemain catur beserta warnanya.
+ *
+ * Warna DISIMPAN di state, tidak disimpulkan dari urutan array. Menyimpulkannya
+ * dari indeks (`players[0] === putih`) rapuh: bila urutan array berbeda dari
+ * urutan kursi, warna tersalin diam-diam dan UI menjadi salah paham siapa
+ * pemilik bidak serta langkah mana yang legal.
+ */
+export interface ChessPlayerState extends GamePlayer {
+  color: ChessColor;
+}
+
+export interface ChessState extends BaseGameState<ChessPlayerState> {
   gameType: 'chess';
   /** Posisi papan dalam FEN. */
   fen: string;
@@ -57,6 +69,7 @@ export interface ChessPlayerConfig {
   /** Warna yang dimainkan pemain. */
   color: ChessColor;
   seat: number;
+  connected?: boolean;
 }
 
 export interface InitChessOptions {

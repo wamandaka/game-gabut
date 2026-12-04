@@ -39,6 +39,8 @@ export function createChessState(options: InitChessOptions): ChessState {
       uid: p.uid,
       displayName: p.displayName,
       seat: p.seat,
+      // Warna disimpan eksplisit agar tidak perlu disimpulkan dari urutan array.
+      color: p.color,
       connected: true,
     }));
 
@@ -169,6 +171,18 @@ export function chessReducer(
   }
 
   const chess = new Chess(state.fen);
+
+  // Beri pesan khusus bila langkah membutuhkan promosi tetapi tidak dipilih.
+  // Tanpa ini pengguna hanya melihat "langkah tidak valid" yang menyesatkan.
+  if (action.type === 'move' && !action.promotion) {
+    const needsPromotion = chess
+      .moves({ square: action.from as never, verbose: true })
+      .some((m) => m.to === action.to && Boolean(m.promotion));
+    if (needsPromotion) {
+      return failure('promotion-required', 'Pilih bidak promosi (ratu/benteng/gajah/kuda).');
+    }
+  }
+
   let moveResult;
   try {
     moveResult =
@@ -184,7 +198,10 @@ export function chessReducer(
   }
 
   if (!moveResult) {
-    return failure('illegal-move', 'Langkah tidak valid atau membuat raja Anda skak.');
+    return failure(
+      'illegal-move',
+      'Langkah tidak valid atau membuat raja Anda skak.',
+    );
   }
 
   const fenAfter = chess.fen();
