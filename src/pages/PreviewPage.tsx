@@ -178,6 +178,7 @@ export default function PreviewPage() {
             onVote={noop}
             onResolveVotes={noop}
             onResign={noop}
+            onExit={noop}
           />
         ) : null}
       </SurfaceCard>

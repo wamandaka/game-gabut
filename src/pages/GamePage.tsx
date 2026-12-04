@@ -26,7 +26,7 @@ export default function GamePage() {
   const { user, displayName } = useAuth();
   const uid = user?.uid ?? null;
 
-  const { room, error: roomError, notFound } = useRoom(uid, displayName, roomId);
+  const { room, error: roomError, notFound, leaveRoom } = useRoom(uid, displayName, roomId);
   const { onlineUids } = usePresence(roomId ?? null, uid);
 
   const gameType: GameType | null = room?.gameType ?? null;
@@ -56,6 +56,12 @@ export default function GamePage() {
     },
     [sendAction],
   );
+
+  /** Tutup permainan yang sudah selesai: keluar ruangan lalu kembali ke beranda. */
+  const handleExit = useCallback(async () => {
+    await leaveRoom();
+    navigate('/', { replace: true });
+  }, [leaveRoom, navigate]);
 
   const meta = gameType ? GAME_META[gameType] : null;
 
@@ -136,6 +142,7 @@ export default function GamePage() {
           state={state}
           myUid={uid}
           act={act}
+          onExit={() => void handleExit()}
         />
       )}
     </div>
@@ -147,11 +154,13 @@ function GameBoardSwitch({
   state,
   myUid,
   act,
+  onExit,
 }: {
   gameType: GameType;
   state: BaseGameState;
   myUid: string | null;
   act: (action: Record<string, unknown>) => void;
+  onExit: () => void;
 }) {
   switch (gameType) {
     case 'chess':
@@ -195,6 +204,7 @@ function GameBoardSwitch({
           onVote={(targetUid) => act({ type: 'castVote', targetUid })}
           onResolveVotes={() => act({ type: 'resolveVotes' })}
           onResign={() => act({ type: 'resign' })}
+          onExit={onExit}
         />
       );
   }

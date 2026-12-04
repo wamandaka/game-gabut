@@ -11,6 +11,7 @@ interface ImpostorRoomProps {
   onVote: (targetUid: string) => void;
   onResolveVotes: () => void;
   onResign: () => void;
+  onExit: () => void;
 }
 
 /**
@@ -24,6 +25,7 @@ export function ImpostorRoom({
   onVote,
   onResolveVotes,
   onResign,
+  onExit,
 }: ImpostorRoomProps) {
   const me = state.players.find((p) => p.uid === myUid) ?? null;
   const alive = useMemo(() => alivePlayers(state), [state]);
@@ -158,7 +160,7 @@ export function ImpostorRoom({
                 </p>
                 <button
                   type="button"
-                  onClick={onResign}
+                  onClick={onExit}
                   className="btn-ghost w-full py-3"
                 >
                   Tutup permainan
