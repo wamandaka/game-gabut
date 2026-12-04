@@ -22,9 +22,32 @@ export function watchAuth(callback: (user: User | null) => void): () => void {
 }
 
 /** Masuk anonim; menjadi default untuk pengguna baru. */
-export async function signInAnonymous(): Promise<User> {
+const MAX_NAME_LENGTH = 24;
+
+/**
+ * Memvalidasi nama tampilan dan mengembalikan versi yang sudah dirapikan.
+ * Dipakai bersama oleh login tamu dan pengubahan nama.
+ */
+export function validateDisplayName(displayName: string): string {
+  const trimmed = displayName.trim();
+  if (trimmed.length === 0) throw new Error('Nama tampilan tidak boleh kosong.');
+  if (trimmed.length > MAX_NAME_LENGTH) {
+    throw new Error(`Nama tampilan maksimal ${MAX_NAME_LENGTH} karakter.`);
+  }
+  return trimmed;
+}
+
+/**
+ * Masuk sebagai tamu dengan nama tampilan pilihan.
+ *
+ * Nama langsung dipasang di Firebase Auth dan dokumen `users/{uid}`, sehingga
+ * langsung terlihat di lobi dan meja permainan tanpa perlu mengubahnya lagi.
+ */
+export async function signInAnonymous(displayName: string): Promise<User> {
+  const name = validateDisplayName(displayName);
   const credential = await signInAnonymously(getFirebaseAuth());
-  await ensureUserProfile(credential.user, 'Tamu');
+  await updateProfile(credential.user, { displayName: name });
+  await ensureUserProfile(credential.user, name);
   return credential.user;
 }
 
@@ -103,9 +126,7 @@ export async function signOut(): Promise<void> {
 
 /** Mengubah displayName di Auth + dokumen users/{uid}. */
 export async function changeDisplayName(user: User, displayName: string): Promise<void> {
-  const trimmed = displayName.trim();
-  if (trimmed.length === 0) throw new Error('Nama tampilan tidak boleh kosong.');
-  if (trimmed.length > 24) throw new Error('Nama tampilan maksimal 24 karakter.');
+  const trimmed = validateDisplayName(displayName);
 
   await updateProfile(user, { displayName: trimmed });
   await setDoc(

@@ -16,7 +16,7 @@ export interface UseAuthResult {
   error: string | null;
   /** Peringatan non-fatal (mis. profil Firestore tidak tersedia). */
   profileWarning: string | null;
-  signInAnonymously: () => Promise<void>;
+  signInAnonymously: (displayName: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   upgradeToGoogle: () => Promise<void>;
   signOut: () => Promise<void>;

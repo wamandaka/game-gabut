@@ -126,9 +126,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const signInAnonymously = useCallback(async () => {
-    await runAuthAction(() => signInAnonymous(), 'Tamu');
-  }, [runAuthAction]);
+  const signInAnonymously = useCallback(
+    async (displayName: string) => {
+      await runAuthAction(() => signInAnonymous(displayName), displayName.trim() || 'Tamu');
+    },
+    [runAuthAction],
+  );
 
   const signInWithGoogleAction = useCallback(async () => {
     await runAuthAction(() => signInWithGoogle(), 'Pemain Google');
