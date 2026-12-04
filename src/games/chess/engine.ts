@@ -241,9 +241,26 @@ export function legalMovesFrom(fen: string, square: string): ChessMoveInput[] {
 }
 
 /** Render papan sebagai matriks untuk keperluan UI/serialisasi. */
-export function boardMatrix(fen: string): ({ square: string; type: string; color: string } | null)[][] {
+/**
+ * Render papan sebagai matriks untuk keperluan UI/serialisasi.
+ *
+ * Penting: `chess.board()` mengembalikan `null` untuk kotak kosong, sehingga
+ * nama kotaknya hilang. Nama kotak harus diisi ulang dari posisi baris/kolom,
+ * kalau tidak tombol klik pada kotak kosong tidak akan pernah bisa menerima
+ * langkah (pion tidak bisa bergerak ke kotak yang kosong).
+ */
+export function boardMatrix(
+  fen: string,
+): { square: string; type: string | null; color: string | null }[][] {
   const chess = new Chess(fen);
-  return chess.board() as never;
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  return chess.board().map((row, rowIndex) =>
+    row.map((cell, colIndex) => ({
+      square: `${files[colIndex]}${8 - rowIndex}`,
+      type: cell ? cell.type : null,
+      color: cell ? cell.color : null,
+    })),
+  );
 }
 
 /**

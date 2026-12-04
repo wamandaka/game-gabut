@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { usePresence } from '@/hooks/usePresence';
@@ -22,6 +22,19 @@ export default function LobbyPage() {
 
   const { onlineUids } = usePresence(roomId ?? null, user?.uid ?? null);
   const [copied, setCopied] = useState(false);
+
+  /**
+   * Ketika host menekan "Mulai permainan", status ruangan berubah menjadi
+   * 'playing' dan SEMUA pemain harus ikut pindah ke meja permainan.
+   *
+   * Tanpa efek ini hanya host yang berpindah (dari tombolnya sendiri), sedangkan
+   * pemain lain tertinggal di lobi karena tidak ada yang memberi tahu mereka.
+   */
+  useEffect(() => {
+    if (room?.status === 'playing') {
+      navigate(`/play/${room.id}`, { replace: true });
+    }
+  }, [room?.status, room?.id, navigate]);
 
   if (!room) {
     return (

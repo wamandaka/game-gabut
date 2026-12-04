@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  boardMatrix,
   createChessState,
   chessReducer,
   evaluateFen,
@@ -263,6 +264,44 @@ describe('resign', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('game-over');
+  });
+});
+
+describe('boardMatrix — nama kotak untuk UI', () => {
+  it('setiap sel punya nama kotak yang benar sesuai posisi baris/kolom', () => {
+    const matrix = boardMatrix(init().fen);
+    expect(matrix).toHaveLength(8);
+    expect(matrix[0]![0]!.square).toBe('a8');
+    expect(matrix[0]![7]!.square).toBe('h8');
+    expect(matrix[7]![0]!.square).toBe('a1');
+    expect(matrix[7]![7]!.square).toBe('h1');
+    for (const row of matrix) {
+      for (const cell of row) {
+        expect(cell.square).toMatch(/^[a-h][1-8]$/);
+      }
+    }
+    expect(new Set(matrix.flat().map((c) => c.square)).size).toBe(64);
+  });
+
+  it('kotak KOSONG tetap punya nama kotak (regresi: pion tidak bisa bergerak)', () => {
+    // chess.js.board() mengembalikan null untuk kotak kosong, sehingga nama
+    // kotaknya hilang. Tanpa nama, klik kotak tujuan tidak pernah cocok dengan
+    // target legal dan langkah dibatalkan.
+    const matrix = boardMatrix('4k3/8/8/8/8/8/8/4K3 w - - 0 1');
+    const cells = matrix.flat();
+    const empty = cells.filter((c) => c.type === null);
+    expect(empty).toHaveLength(62);
+    for (const cell of empty) {
+      expect(cell.square).toMatch(/^[a-h][1-8]$/);
+    }
+  });
+
+  it('kotak berisi bidak juga bernama benar', () => {
+    const matrix = boardMatrix('4k3/8/8/8/8/8/8/4K3 w - - 0 1');
+    const kings = matrix.flat().filter((c) => c.type === 'k');
+    expect(kings.map((c) => c.square).sort()).toEqual(['e1', 'e8']);
+    expect(kings.find((c) => c.square === 'e1')!.color).toBe('w');
+    expect(kings.find((c) => c.square === 'e8')!.color).toBe('b');
   });
 });
 

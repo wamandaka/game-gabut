@@ -52,11 +52,7 @@ export function ChessBoard({ state, myUid, onMove, onResign }: ChessBoardProps) 
     const list: { square: string; type: string | null; color: string | null }[] = [];
     for (const row of matrix) {
       for (const cell of row) {
-        list.push({
-          square: cell?.square ?? '',
-          type: cell?.type ?? null,
-          color: cell?.color ?? null,
-        });
+        list.push({ square: cell.square, type: cell.type, color: cell.color });
       }
     }
     return list;
@@ -173,12 +169,30 @@ export function ChessBoard({ state, myUid, onMove, onResign }: ChessBoardProps) 
                       <span className="h-2 w-2 rounded-full bg-brass-400/70" />
                     ) : null}
                     {glyph ? (
+                      /**
+                       * Bidak diberi cakram berlawanan warna agar langsung
+                       * terbaca di atas kotak terang maupun gelap.
+                       * Sengaja memakai inline style, bukan kelas Tailwind
+                       * arbitrary, supaya tidak bergantung pada pemindaian kelas.
+                       */
                       <span
-                        className={`select-none leading-none ${
-                          cell.color === 'w'
-                            ? 'text-cream-100 drop-shadow-[0_2px_3px_rgba(0,0,0,0.6)]'
-                            : 'text-ink-950 [-webkit-text-stroke:1.5px_rgba(244,237,226,0.72)] drop-shadow-[0_2px_2px_rgba(0,0,0,0.35)]'
-                        }`}
+                        className="select-none leading-none"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          width: '1.28em',
+                          height: '1.28em',
+                          borderRadius: '999px',
+                          background: cell.color === 'w' ? '#F4EDE2' : '#17120E',
+                          color: cell.color === 'w' ? '#17120E' : '#F4EDE2',
+                          border:
+                            cell.color === 'w'
+                              ? '1px solid rgba(23,18,14,0.35)'
+                              : '1px solid rgba(244,237,226,0.45)',
+                          boxShadow: '0 2px 5px rgba(0,0,0,0.45)',
+                          fontSize: '0.86em',
+                        }}
                       >
                         {glyph}
                       </span>
